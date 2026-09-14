@@ -5,12 +5,12 @@ function results = benchmark_optimizers(mode)
 
 if nargin == 0, mode = 'grid-start'; end
 assert(strcmp(mode, 'grid-start') || strcmp(mode, 'corner-coilset'), ...
-    'Modalita non riconosciuta.');
+    'Unknown benchmark mode.');
 
 root = fileparts(mfilename('fullpath'));
 loaded = load(fullfile(root, 'new_sheet.sheet'), '-mat');
 S = loaded.Sheet;
-assert(strcmpi(S.Mat.Model, 'Linear'), 'Il benchmark richiede un materiale lineare.');
+assert(strcmpi(S.Mat.Model, 'Linear'), 'The benchmark requires a linear material model.');
 
 p = struct('N', 11, 'P', 90, 'R', 80, 'I_in', 4, 'I_out', 0.5, ...
     't', S.Geo.t, 'W', S.Geo.W, 'E', S.Mat.E, 'Sy', S.Mat.Sy, ...
@@ -66,23 +66,23 @@ results.gridSeconds = gridSeconds;
 results.maxLocalCalls = maxCalls;
 results.failedGridPoints = nnz(gridFail);
 
-fprintf('Materiale Linear | griglia %dx%d: %d chiamate, %.2f s, %d punti oltre Rm\n', ...
+fprintf('Linear material | %dx%d grid: %d calls, %.2f s, %d points above Rm\n', ...
     nGrid, nGrid, numel(U1), gridSeconds, nnz(gridFail));
 
 if strcmp(mode, 'corner-coilset')
-    fprintf('Coil set iniziale: %.3f 1/m | partenza gradiente: I_in = I_out = 0 mm\n', ...
+    fprintf('Initial coil set: %.3f 1/m | gradient start: I_in = I_out = 0 mm\n', ...
         p.K0 * 1000);
     tCorner = tic;
     [cornerStress, cornerCurvature, cornerFailed] = evaluatePoint([0 0], p, bounds);
     cornerSeconds = toc(tCorner);
-    assert(~cornerFailed, 'Il punto di partenza supera Rm.');
+    assert(~cornerFailed, 'The starting point exceeds Rm.');
     cornerValues = [cornerStress, cornerCurvature];
     names = {'stressRMS_MPa', 'absCurvature_1pm'};
     for objective = 1:2
         feasibleValues = gridValues(:, objective);
         feasibleValues(gridFail) = Inf;
         [gridBest, idx] = min(feasibleValues);
-        assert(isfinite(gridBest), 'Nessun punto ammissibile nella griglia.');
+        assert(isfinite(gridBest), 'No feasible point in the grid.');
         cornerValue = cornerValues(objective);
         [gradU, gradValue, gradCalls, gradSeconds] = projectedGradient( ...
             [0 0], cornerValue, 0.1, numel(U1), p, bounds, objective);
@@ -95,10 +95,10 @@ if strcmp(mode, 'corner-coilset')
         verifyResult(item.grid, p, bounds, objective);
         verifyResult(item.gradient, p, bounds, objective);
         results.(names{objective}) = item;
-        fprintf('%s | angolo %.8g | griglia %.8g @ [%.5g %.5g] (%d chiamate, %.2f s)\n', ...
+        fprintf('%s | corner %.8g | grid %.8g @ [%.5g %.5g] (%d calls, %.2f s)\n', ...
             names{objective}, cornerValue, gridBest, item.grid.point, ...
             item.grid.calls, item.grid.seconds);
-        fprintf('  gradiente %.8g @ [%.5g %.5g] (%d chiamate, %.2f s)\n', ...
+        fprintf('  gradient %.8g @ [%.5g %.5g] (%d calls, %.2f s)\n', ...
             gradValue, item.gradient.point, item.gradient.calls, item.gradient.seconds);
     end
     return;
@@ -129,12 +129,12 @@ for objective = 1:2
     verifyResult(item.gradient, p, bounds, objective);
     results.(names{objective}) = item;
 
-    fprintf('%s | griglia %.8g | attuale %.8g (%d chiamate, %.2f s) | pattern %.8g (%d chiamate, %.2f s)\n', ...
+    fprintf('%s | grid %.8g | current %.8g (%d calls, %.2f s) | pattern %.8g (%d calls, %.2f s)\n', ...
         names{objective}, gridBest, oldValue, oldCalls, oldSeconds, ...
         newValue, newCalls, newSeconds);
-    fprintf('  attuale [I_in I_out] = [%.5g %.5g] | pattern = [%.5g %.5g] mm\n', ...
+    fprintf('  current [I_in I_out] = [%.5g %.5g] | pattern = [%.5g %.5g] mm\n', ...
         item.current.point, item.pattern.point);
-    fprintf('  gradiente %.8g (%d chiamate, %.2f s) | [I_in I_out] = [%.5g %.5g] mm\n', ...
+    fprintf('  gradient %.8g (%d calls, %.2f s) | [I_in I_out] = [%.5g %.5g] mm\n', ...
         gradValue, gradCalls, gradSeconds, item.gradient.point);
 end
 end
@@ -148,7 +148,7 @@ function verifyResult(result, p, bounds, objective)
 u = (result.point - bounds(:, 1)') ./ (bounds(:, 2) - bounds(:, 1))';
 [value, failed] = objectiveAt(u, p, bounds, objective);
 assert(~failed && abs(value - result.value) < 1e-8 * max(1, result.value), ...
-    'Risultato del benchmark non riproducibile.');
+    'The benchmark result is not reproducible.');
 end
 
 function physical = toPhysical(u, bounds)

@@ -40,30 +40,30 @@ classdef LevelerApp < matlab.apps.AppBase
         function prepareAnalysis(app)
             % Controllo preliminare
             if isempty(app.CurrentSheetData)
-                uialert(app.UIFigure, 'Devi caricare un file Lamiera (.sheet) prima di calcolare!', 'Dati Mancanti');
+                uialert(app.UIFigure, 'Load a sheet file (.sheet) before running a calculation.', 'Missing Sheet Data');
                 return;
             end
 
             % Crea una piccola finestra di dialogo modale
-            d = uifigure('Name', 'Impostazioni Simulazione', 'Position', [500 400 390 280]);
+            d = uifigure('Name', 'Simulation Settings', 'Position', [500 400 390 280]);
             gl = uigridlayout(d, [5, 2]);
 
-            uilabel(gl, 'Text', 'Metodo:');
-            methodDrop = uidropdown(gl, 'Items', {'Griglia + fitter', 'Gradiente da (0,0)'}, ...
+            uilabel(gl, 'Text', 'Method:');
+            methodDrop = uidropdown(gl, 'Items', {'Grid + fitter', 'Gradient from (0,0)'}, ...
                 'Tag', 'AnalysisMethod');
 
-            uilabel(gl, 'Text', 'Punti Griglia (Contour):');
+            uilabel(gl, 'Text', 'Contour grid points:');
             gridEdit = uieditfield(gl, 'numeric', 'Value', 10, 'Tag', 'GridPoints');
 
-            uilabel(gl, 'Text', 'Iterazioni Fitter:');
+            uilabel(gl, 'Text', 'Fitter iterations:');
             fitEdit = uieditfield(gl, 'numeric', 'Value', 10, 'Tag', 'FitterIterations');
 
-            uilabel(gl, 'Text', 'Max chiamate gradiente:');
+            uilabel(gl, 'Text', 'Max gradient calls:');
             gradientEdit = uieditfield(gl, 'numeric', 'Value', 100, 'Enable', 'off', ...
                 'Tag', 'GradientMaxCalls');
             methodDrop.ValueChangedFcn = @(s,e) updateMode();
 
-            btnStart = uibutton(gl, 'Text', 'AVVIA CALCOLO', 'Tag', 'StartAnalysis', ...
+            btnStart = uibutton(gl, 'Text', 'START CALCULATION', 'Tag', 'StartAnalysis', ...
                 'ButtonPushedFcn', @(s,e) start(app, d, methodDrop.Value, ...
                     gridEdit.Value, fitEdit.Value, gradientEdit.Value));
 
@@ -72,7 +72,7 @@ classdef LevelerApp < matlab.apps.AppBase
             btnStart.Layout.Column = [1 2];
 
             function updateMode()
-                isGradient = strcmp(methodDrop.Value, 'Gradiente da (0,0)');
+                isGradient = strcmp(methodDrop.Value, 'Gradient from (0,0)');
                 if isGradient
                     fitEdit.Enable = 'off';
                     gradientEdit.Enable = 'on';
@@ -84,17 +84,17 @@ classdef LevelerApp < matlab.apps.AppBase
 
             function start(app, diag, method, nGrid, nFit, maxGradientCalls)
                 if nGrid < 2 || nGrid ~= floor(nGrid)
-                    uialert(diag, 'Usa almeno 2 punti griglia interi per il contour.', 'Parametri non validi');
+                    uialert(diag, 'Use at least 2 integer grid points for the contour.', 'Invalid Parameters');
                     return;
                 end
-                if strcmp(method, 'Griglia + fitter')
+                if strcmp(method, 'Grid + fitter')
                     if nFit < 0 || nFit ~= floor(nFit)
-                        uialert(diag, 'Usa un numero intero non negativo di iterazioni.', 'Parametri non validi');
+                        uialert(diag, 'Use a non-negative integer number of iterations.', 'Invalid Parameters');
                         return;
                     end
                 else
                     if maxGradientCalls < 3 || maxGradientCalls ~= floor(maxGradientCalls)
-                        uialert(diag, 'Il gradiente richiede almeno 3 chiamate intere al kernel.', 'Parametri non validi');
+                        uialert(diag, 'The gradient requires at least 3 integer kernel calls.', 'Invalid Parameters');
                         return;
                     end
                     if ~strcmp(app.Drop_AxisX.Value, 'Intermesh IN [mm]') || ...
@@ -102,8 +102,8 @@ classdef LevelerApp < matlab.apps.AppBase
                             app.Edit_MinX.Value ~= 0 || app.Edit_MinY.Value ~= 0 || ...
                             app.Edit_MaxX.Value <= 0 || app.Edit_MaxY.Value <= 0
                         uialert(diag, ...
-                            'Il gradiente richiede X = I_in, Y = I_out, minimi 0 e massimi positivi.', ...
-                            'Assi o intervalli non validi');
+                            'The gradient requires X = I_in, Y = I_out, zero lower bounds and positive upper bounds.', ...
+                            'Invalid Axes or Ranges');
                         return;
                     end
                 end
@@ -145,7 +145,7 @@ classdef LevelerApp < matlab.apps.AppBase
             % Gestione Memoria Plastica (Multi-Pass)
             if isfield(S, 'State') && isfield(S.State, 'Alpha_Final')
                 base.Initial_Alpha = S.State.Alpha_Final;
-                disp('Simulazione Multi-Pass: Caricata memoria plastica (Backstress).');
+                disp('Multi-pass simulation: plastic memory (backstress) loaded.');
             end
 
             % Gestione Modello Materiale
@@ -165,7 +165,7 @@ classdef LevelerApp < matlab.apps.AppBase
             % 2. Setup Griglia
             field_x = app.VarMap{strcmp(app.VarMap(:,1), app.Drop_AxisX.Value), 2};
             field_y = app.VarMap{strcmp(app.VarMap(:,1), app.Drop_AxisY.Value), 2};
-            if strcmp(method, 'Gradiente da (0,0)')
+            if strcmp(method, 'Gradient from (0,0)')
                 app.runGradientAnalysis(base, field_x, field_y, maxGradientCalls, nGrid);
                 return;
             end
@@ -178,7 +178,7 @@ classdef LevelerApp < matlab.apps.AppBase
             FAIL_MASK = false(size(GRID_X));
 
 
-            d = uiprogressdlg(app.UIFigure, 'Title', 'Simulazione...', 'Message', 'Calcolo Mappa...');
+            d = uiprogressdlg(app.UIFigure, 'Title', 'Simulation...', 'Message', 'Calculating contour map...');
 
             try
                 total = numel(GRID_X);
@@ -213,7 +213,7 @@ classdef LevelerApp < matlab.apps.AppBase
                 [current_min, idx] = min(TARGET_MAP(:));
                 best_x = GRID_X(idx); best_y = GRID_Y(idx);
 
-                d.Message = ['Ottimizzazione (' target_mode ')...'];
+                d.Message = ['Optimizing (' target_mode ')...'];
                 FIT_X = zeros(4*nFit+1, 1); FIT_Y = zeros(4*nFit+1, 1);
                 pathLength = 1;
                 FIT_X(1) = best_x; FIT_Y(1) = best_y;
@@ -254,7 +254,7 @@ classdef LevelerApp < matlab.apps.AppBase
                 app.GridResults.PathX = app.GridResults.FitPathX;
                 app.GridResults.PathY = app.GridResults.FitPathY;
             catch ME
-                close(d); uialert(app.UIFigure, ME.message, 'Errore'); return;
+                close(d); uialert(app.UIFigure, ME.message, 'Error'); return;
             end
             close(d);
 
@@ -266,30 +266,30 @@ classdef LevelerApp < matlab.apps.AppBase
         function runGradientAnalysis(app, base, field_x, field_y, maxCalls, nGrid)
             if ~strcmp(field_x, 'I_in') || ~strcmp(field_y, 'I_out')
                 uialert(app.UIFigure, ...
-                    'Il gradiente da (0,0) usa I_in sull''asse X e I_out sull''asse Y.', ...
-                    'Assi non validi');
+                    'The gradient from (0,0) uses I_in on the X axis and I_out on the Y axis.', ...
+                    'Invalid Axes');
                 return;
             end
             if app.Edit_MinX.Value ~= 0 || app.Edit_MinY.Value ~= 0 || ...
                     app.Edit_MaxX.Value <= 0 || app.Edit_MaxY.Value <= 0
                 uialert(app.UIFigure, ...
-                    'Per il gradiente imposta minimo 0 su entrambi gli assi e massimi positivi.', ...
-                    'Intervallo non valido');
+                    'For the gradient, set both lower bounds to zero and both upper bounds to positive values.', ...
+                    'Invalid Range');
                 return;
             end
 
             bounds = [0 app.Edit_MaxX.Value; 0 app.Edit_MaxY.Value];
             targetMode = app.Drop_OptMode.Value;
             targetCurvature = strcmp(targetMode, 'Curvature');
-            progress = uiprogressdlg(app.UIFigure, 'Title', 'Gradiente numerico', ...
-                'Message', 'Calcolo dalla configurazione (0,0)...');
+            progress = uiprogressdlg(app.UIFigure, 'Title', 'Numerical Gradient', ...
+                'Message', 'Calculating from (0,0)...');
             progress.Indeterminate = 'off';
             calls = 0;
 
             try
                 best = [0 0];
                 [bestValue, bestStress, bestCurv, failed] = evaluatePoint(best);
-                if failed, error('Il punto iniziale (0,0) supera Rm.'); end
+                if failed, error('The starting point (0,0) exceeds Rm.'); end
                 reference = max(bestValue, 1e-12);
                 traceCalls = NaN(1, maxCalls);
                 traceStress = NaN(1, maxCalls);
@@ -378,7 +378,7 @@ classdef LevelerApp < matlab.apps.AppBase
                 RES_CURV = zeros(size(GRID_X));
                 FAIL_MASK = false(size(GRID_X));
                 progress.Value = 0;
-                progress.Message = 'Calcolo contour...';
+                progress.Message = 'Calculating contour map...';
                 for k = 1:numel(GRID_X)
                     p = app.updatePStruct(base, field_x, GRID_X(k));
                     p = app.updatePStruct(p, field_y, GRID_Y(k));
@@ -402,14 +402,14 @@ classdef LevelerApp < matlab.apps.AppBase
                 app.Btn_ShowHysteresis.Enable = 'on';
                 uialert(app.UIFigure, sprintf([ ...
                     'I_in = %.4f mm | I_out = %.4f mm\n' ...
-                    'RMS residuo = %.4f MPa\nCurvatura = %.6g 1/m\n' ...
-                    'Chiamate gradiente: %d | contour: %d'], ...
+                    'Residual RMS = %.4f MPa\nCurvature = %.6g 1/m\n' ...
+                    'Gradient calls: %d | contour calls: %d'], ...
                     physical(1), physical(2), traceStress(end), traceCurv(end), ...
                     calls, numel(GRID_X)), ...
-                    'Risultato gradiente');
+                    'Gradient Result');
             catch ME
                 if isvalid(progress), close(progress); end
-                uialert(app.UIFigure, ME.message, 'Errore gradiente');
+                uialert(app.UIFigure, ME.message, 'Gradient Error');
             end
 
             function physical = toPhysical(u)
@@ -432,7 +432,7 @@ classdef LevelerApp < matlab.apps.AppBase
                 isFailed = M.Max_Total_Stress > base.Rm;
                 if targetCurvature, value = curv; else, value = stress; end
                 progress.Value = min(calls / maxCalls, 1);
-                progress.Message = sprintf('%d / %d chiamate al kernel', calls, maxCalls);
+                progress.Message = sprintf('%d / %d kernel calls', calls, maxCalls);
             end
         end
 
@@ -463,7 +463,7 @@ classdef LevelerApp < matlab.apps.AppBase
                     [~, h] = contourf(ax, res.X, res.Y, Z, 100, 'LineStyle', 'none');
                 end
 
-                row = dataTipTextRow('Valore:', Z); % Crea la riga con i dati di Z
+                row = dataTipTextRow('Value:', Z); % Crea la riga con i dati di Z
                 h.DataTipTemplate.DataTipRows(end+1) = row; % La aggiunge all'etichetta
 
                 colormap(ax, 'jet'); colorbar(ax);
@@ -623,8 +623,8 @@ classdef LevelerApp < matlab.apps.AppBase
                 ylim(ax, [-p.R*1.5, p.R*1.5]); % Zoom sui rulli
             end
 
-            ax.Title.String = 'Machine geometry and Elastic line';
-            xlabel(ax, 'Length [mm]'); ylabel(ax, 'Hight [mm]');
+            ax.Title.String = 'Machine geometry and elastic line';
+            xlabel(ax, 'Length [mm]'); ylabel(ax, 'Height [mm]');
 
 
             % --- Grafico 2: Curvatura (Nuova Versione CIM) ---
@@ -689,7 +689,7 @@ classdef LevelerApp < matlab.apps.AppBase
                     yline(ax, k_res, 'r--', 'LineWidth', 1.5);
 
                     % 2. Testo con il valore numerico
-                    txt = sprintf('Res: %.3f 1/m', k_res);
+                    txt = sprintf('Residual: %.3f 1/m', k_res);
 
                     % Posizionamento testo: Estremità destra del grafico, sopra la linea
                     x_txt = max(x_k_plot);
@@ -709,8 +709,8 @@ classdef LevelerApp < matlab.apps.AppBase
                 end
             end
 
-            ax.Title.String = 'Curvature Trend [1/m]';
-            ylabel(ax, 'Curvatura \kappa');
+            ax.Title.String = 'Curvature trend [1/m]';
+            ylabel(ax, 'Curvature \kappa');
             if ~isempty(x_plot), xlim(ax, [min(x_plot), max(x_plot)]); end
 
 
@@ -745,9 +745,9 @@ classdef LevelerApp < matlab.apps.AppBase
                 if ~isempty(x_plot), xlim(ax, [min(x_plot), max(x_plot)]); end
             end
 
-            ax.Title.String = '3. Tasso di Plasticizzazione (Penetrazione %)';
-            ax.XLabel.String = 'Posizione [mm]';
-            ax.YLabel.String = '% Sezione Snervata';
+            ax.Title.String = '3. Plastic penetration [%]';
+            ax.XLabel.String = 'Position [mm]';
+            ax.YLabel.String = 'Yielded cross-section [%]';
 
 
         end
@@ -757,7 +757,7 @@ classdef LevelerApp < matlab.apps.AppBase
             D = app.CurrentDetailData;
             N = length(D.Machine.Xc);
 
-            f = uifigure('Name', 'Analisi Stress per Rullo', 'Position', [100 100 1100 600]);
+            f = uifigure('Name', 'Stress Analysis by Roller', 'Position', [100 100 1100 600]);
             t = tiledlayout(f, 'flow', 'Padding', 'compact', 'TileSpacing', 'compact');
             max_res = max(abs([D.Roll_Residuals(:); D.Sigma_Res(:)]));
             max_load = 0;
@@ -829,7 +829,7 @@ classdef LevelerApp < matlab.apps.AppBase
 
                 xline(ax, 0, 'k'); % Asse zero
 
-                ax.Title.String = sprintf('Rullo %d', i);
+                ax.Title.String = sprintf('Roller %d', i);
 
                 ax.XLim = [-limit_x, limit_x];
             end
@@ -841,15 +841,15 @@ classdef LevelerApp < matlab.apps.AppBase
                 'Tag', 'ExitResidualStressProfile');
             xline(ax, 0, 'k');
             ax.XLim = [-limit_x, limit_x];
-            ax.Title.String = 'Uscita - Stress residuo';
+            ax.Title.String = 'Exit - residual stress';
             ax.XLabel.String = 'Stress [MPa]';
-            ax.YLabel.String = 'Spessore [mm]';
+            ax.YLabel.String = 'Thickness [mm]';
         end
 
         function openMaterialWindow(app)
             if isempty(app.CurrentDetailData), return; end
             p = app.CurrentDetailData.p;
-            f = uifigure('Name','Materiale','Position',[300 300 500 400]);
+            f = uifigure('Name','Material','Position',[300 300 500 400]);
             ax = uiaxes(f,'Position',[50 50 400 300]); grid(ax,'on');
             ep = linspace(0,0.05,100); sig=zeros(size(ep));
             for i=1:length(ep), v=ep(i);
@@ -883,22 +883,22 @@ classdef LevelerApp < matlab.apps.AppBase
 
             % Check compatibilità Kernel
             if ~isfield(D, 'Sigma_History')
-                uialert(app.UIFigure, 'Ricompila il Kernel per supportare la storia completa (Sigma_History)!', 'Dati Mancanti');
+                uialert(app.UIFigure, 'Rebuild the kernel to support the complete stress history (Sigma_History).', 'Missing Data');
                 return;
             end
 
             % Layout Finestra
-            f = uifigure('Name', 'Ciclo Isteresi Interattivo', 'Position', [150 150 800 600]);
+            f = uifigure('Name', 'Interactive Hysteresis Cycle', 'Position', [150 150 800 600]);
             gl = uigridlayout(f, [2, 1]);
             gl.RowHeight = {'1x', 80}; % Grafico sopra, Controlli sotto
 
             % Grafico
             ax = uiaxes(gl);
             grid(ax, 'on'); hold(ax, 'on'); box(ax, 'on');
-            xlabel(ax, 'Strain Totale \epsilon'); ylabel(ax, 'Stress \sigma [MPa]');
+            xlabel(ax, 'Total strain \epsilon'); ylabel(ax, 'Stress \sigma [MPa]');
 
             % Pannello Controlli
-            pnl = uipanel(gl, 'Title', 'Posizione Fibra (Spessore z)');
+            pnl = uipanel(gl, 'Title', 'Fiber position through thickness (z)');
 
             % Slider
             sld = uislider(pnl, 'Position', [50 40 600 3], ...
@@ -917,7 +917,7 @@ classdef LevelerApp < matlab.apps.AppBase
                 [~, idx_z] = min(abs(D.z - z_req));
                 z_act = D.z(idx_z);
                 lbl.Text = sprintf('z = %.2f', z_act);
-                title(ax, sprintf('Ciclo Isteresi Fibra z = %.2f mm', z_act));
+                title(ax, sprintf('Fiber hysteresis cycle at z = %.2f mm', z_act));
 
                 % 2. Recupera Storie per questa fibra
                 Sig_Hist = D.Sigma_History(idx_z, :);
@@ -958,14 +958,14 @@ classdef LevelerApp < matlab.apps.AppBase
 
         function saveSession(app)
             if isempty(app.GridResults), return; end
-            [file, path] = uiputfile('Sessione.mat');
+            [file, path] = uiputfile('Session.mat');
             if isequal(file,0), return; end
             ResultsToSave = app.GridResults;
             save(fullfile(path, file), 'ResultsToSave');
         end
 
         function loadSheet(app)
-            [file, path] = uigetfile('*.sheet', 'Seleziona File Lamiera');
+            [file, path] = uigetfile('*.sheet', 'Select Sheet File');
             if isequal(file,0), return; end
 
             try
@@ -973,8 +973,7 @@ classdef LevelerApp < matlab.apps.AppBase
                 S = data.Sheet;
                 app.CurrentSheetData = S;
 
-                infoStr = sprintf("Sheet Loaded \nThickness: %.1f mm | Width: %.0f mm\nSy: %.0f MPa | E: %.0f MPa", ...
-                    S.Geo.t, S.Geo.W, S.Mat.Sy, S.Mat.E);
+                infoStr = formatSheetSummary(S);
 
 
                 app.Lbl_SheetInfo.Text = infoStr;
@@ -983,12 +982,12 @@ classdef LevelerApp < matlab.apps.AppBase
                 app.Btn_Run.Enable = 'on';
 
             catch
-                uialert(app.UIFigure, 'File non valido o corrotto.', 'Errore');
+                uialert(app.UIFigure, 'The file is invalid or corrupted.', 'Error');
             end
         end
 
         function loadSession(app)
-            [file, path] = uigetfile('*.mat', 'Apri Sessione');
+            [file, path] = uigetfile('*.mat', 'Open Session');
             if isequal(file,0), return; end
             data = load(fullfile(path, file));
             app.GridResults = data.ResultsToSave;
@@ -1013,13 +1012,14 @@ classdef LevelerApp < matlab.apps.AppBase
             app.GridLayoutMain.ColumnWidth = {280, '1x'};
 
             % 2. Sidebar (Pannello Sinistro)
-            app.LeftSidebar = uipanel(app.GridLayoutMain, 'Title', 'Console Comandi');
+            app.LeftSidebar = uipanel(app.GridLayoutMain, 'Title', 'Machine Controls');
 
             % --- DEFINIZIONE GRIGLIA SIDEBAR ---
             sl = uigridlayout(app.LeftSidebar, [22, 4]); % Aumentato a 22 righe per sicurezza
             sl.ColumnWidth = {'1x', '1x', '0.5x', '0.5x'}; % Colonne 3 e 4 più strette per i numeri min/max
             % Imposta altezza 'fit' per adattarsi al contenuto, o fissa pixel per righe critiche
             sl.RowHeight = repmat({'fit'}, 1, 22);
+            sl.RowHeight{14} = 110;
             sl.Padding = [10 10 10 10];
             sl.RowSpacing = 5;
 
@@ -1030,13 +1030,13 @@ classdef LevelerApp < matlab.apps.AppBase
             app.VarMap = { ...
                 'Intermesh IN [mm]',        'I_in'; ...
                 'Intermesh OUT [mm]',       'I_out'; ...
-                'Spessore (t) [mm]',        't'; ...
-                'Snervamento (Sy) [MPa]',   'Sy'; ...
-                'Modulo Young (E) [MPa]',   'E'; ...
-                'Curvatura Init (K0) [1/m]','K0'; ...
-                'Passo (P) [mm]',           'P'; ...
-                'Raggio (R) [mm]',          'R'; ...
-                'N. Rulli',                 'N'; ...
+                'Thickness (t) [mm]',       't'; ...
+                'Yield strength (Sy) [MPa]','Sy'; ...
+                'Young modulus (E) [MPa]', 'E'; ...
+                'Initial curvature (K0) [1/m]', 'K0'; ...
+                'Pitch (P) [mm]',           'P'; ...
+                'Radius (R) [mm]',          'R'; ...
+                'Roller count',             'N'; ...
                 % --- PARAMETRI MATERIALE AGGIUNTI ---
                 'Hardening Kin. (H) [MPa]',    'H_kin'; ...
                 'Linear Hard. (H_iso) [MPa]',  'H_iso'; ...   % Per Modello Lineare
@@ -1047,26 +1047,26 @@ classdef LevelerApp < matlab.apps.AppBase
                 };
 
             % --- SEZIONE 1: MACCHINA ---
-            l1 = uilabel(sl, 'Text', 'MACCHINA', 'FontWeight', 'bold');
+            l1 = uilabel(sl, 'Text', 'MACHINE', 'FontWeight', 'bold');
             l1.Layout.Row = 1; l1.Layout.Column = [1 4];
 
-            l2 = uilabel(sl, 'Text', 'N Rulli:', 'HorizontalAlignment', 'right');
+            l2 = uilabel(sl, 'Text', 'Rollers N:', 'HorizontalAlignment', 'right');
             l2.Layout.Row = 2; l2.Layout.Column = 1;
             app.Edit_N = uieditfield(sl, 'numeric', 'Value', 11);
             app.Edit_N.Layout.Row = 2; app.Edit_N.Layout.Column = 2;
 
-            l3 = uilabel(sl, 'Text', 'Passo P:', 'HorizontalAlignment', 'right');
+            l3 = uilabel(sl, 'Text', 'Pitch P:', 'HorizontalAlignment', 'right');
             l3.Layout.Row = 3; l3.Layout.Column = 1;
             app.Edit_P = uieditfield(sl, 'numeric', 'Value', 90);
             app.Edit_P.Layout.Row = 3; app.Edit_P.Layout.Column = 2;
 
-            l4 = uilabel(sl, 'Text', 'Raggio R:', 'HorizontalAlignment', 'right');
+            l4 = uilabel(sl, 'Text', 'Radius R:', 'HorizontalAlignment', 'right');
             l4.Layout.Row = 4; l4.Layout.Column = 1;
             app.Edit_R = uieditfield(sl, 'numeric', 'Value', 80);
             app.Edit_R.Layout.Row = 4; app.Edit_R.Layout.Column = 2;
 
             % --- SEZIONE 2: PROCESSO ---
-            l5 = uilabel(sl, 'Text', 'PROCESSO', 'FontWeight', 'bold');
+            l5 = uilabel(sl, 'Text', 'PROCESS', 'FontWeight', 'bold');
             l5.Layout.Row = 6; l5.Layout.Column = [1 2];
 
             l6 = uilabel(sl, 'Text', 'I_in [mm]:', 'HorizontalAlignment', 'right');
@@ -1079,13 +1079,13 @@ classdef LevelerApp < matlab.apps.AppBase
             app.Edit_I_out = uieditfield(sl, 'numeric', 'Value', 0.5);
             app.Edit_I_out.Layout.Row = 8; app.Edit_I_out.Layout.Column = 2;
 
-            l_cr = uilabel(sl, 'Text', 'Raggio Coil [mm]:', 'HorizontalAlignment', 'right');
+            l_cr = uilabel(sl, 'Text', 'Coil radius:', 'HorizontalAlignment', 'right');
             l_cr.Layout.Row = 11; l_cr.Layout.Column = 1;
             app.Edit_CoilRad = uieditfield(sl, 'numeric', 'Value', 800); % Default 800mm
             app.Edit_CoilRad.Layout.Row = 11; app.Edit_CoilRad.Layout.Column = 2;
 
             % --- SEZIONE 3: LAMIERA (CARICAMENTO) ---
-            l10 = uilabel(sl, 'Text', 'INPUT Sheet', 'FontWeight', 'bold');
+            l10 = uilabel(sl, 'Text', 'INPUT SHEET', 'FontWeight', 'bold');
             l10.Layout.Row = 12; l10.Layout.Column = [1 2];
 
             % Tasto Giallo per caricare
@@ -1100,7 +1100,7 @@ classdef LevelerApp < matlab.apps.AppBase
             app.Lbl_SheetInfo = uilabel(sl, 'Text', 'No sheet loaded.', ...
                 'FontSize', 10, 'FontColor', [0.5 0.5 0.5], 'VerticalAlignment', 'top', 'WordWrap', 'on');
             app.Lbl_SheetInfo.Layout.Row = 14;
-            app.Lbl_SheetInfo.Layout.Column = [1 3];
+            app.Lbl_SheetInfo.Layout.Column = [1 4];
 
             % --- SEZIONE 4: ANALISI E CALCOLO ---
             app.Drop_AxisX = uidropdown(sl, 'Items', app.VarMap(:,1), 'Value', 'Intermesh IN [mm]');
@@ -1133,7 +1133,7 @@ classdef LevelerApp < matlab.apps.AppBase
             app.Btn_Run.Layout.Column = [3 4];
 
             % --- 5. VISUALIZZAZIONI AVANZATE ---
-            l_det = uilabel(sl, 'Text', 'DETTAGLI', 'FontWeight', 'bold');
+            l_det = uilabel(sl, 'Text', 'DETAILS', 'FontWeight', 'bold');
             l_det.Layout.Row = 19; % Regola il numero di riga in base alla tua griglia
             l_det.Layout.Column = [1 2];
 

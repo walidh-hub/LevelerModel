@@ -9,11 +9,11 @@ function [Metrics, Data] = Leveler_Kernel_CIM(p)
     fields = {'I_in', 'I_out', 'K0', 'N', 't'};
     for f = fields
         if ~isfield(p, f{1})
-            error('Campo mancante nella struttura p: %s', f{1});
+            error('Missing field in parameter structure p: %s', f{1});
         end
 
         if isempty(p.(f{1}))
-            error('Campo vuoto nella struttura p: %s', f{1})
+            error('Empty field in parameter structure p: %s', f{1})
         end
     end
 

@@ -13,7 +13,7 @@ app.Btn_Run.Enable = 'on';
 app.Drop_OptMode.Value = 'RES STRESS';
 
 app.Btn_Run.ButtonPushedFcn(app.Btn_Run, []);
-dialog = findall(groot, 'Name', 'Impostazioni Simulazione');
+dialog = findall(groot, 'Name', 'Simulation Settings');
 gridPoints = findall(dialog, 'Tag', 'GridPoints');
 gridPoints.Value = 2;
 fitterIterations = findall(dialog, 'Tag', 'FitterIterations');
@@ -38,7 +38,7 @@ fprintf('INITIAL_STRESS_OK RMS %.6g vs %.6g MPa\n', ...
     withStress.Residual_Stress_Surface, withoutStress.Residual_Stress_Surface);
 
 app.Btn_ShowStress.ButtonPushedFcn(app.Btn_ShowStress, []);
-stressWindow = findall(groot, 'Name', 'Analisi Stress per Rullo');
+stressWindow = findall(groot, 'Name', 'Stress Analysis by Roller');
 exitAxes = findall(stressWindow, 'Tag', 'ExitResidualStress');
 exitProfile = findall(exitAxes, 'Tag', 'ExitResidualStressProfile');
 assert(isscalar(exitAxes) && isscalar(exitProfile));

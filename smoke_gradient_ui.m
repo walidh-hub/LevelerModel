@@ -9,10 +9,10 @@ app.Btn_Run.Enable = 'on';
 for target = {'Curvature', 'RES STRESS'}
     app.Drop_OptMode.Value = target{1};
     app.Btn_Run.ButtonPushedFcn(app.Btn_Run, []);
-    dialog = findall(groot, 'Name', 'Impostazioni Simulazione');
-    assert(isscalar(dialog), 'Finestra impostazioni non trovata.');
+    dialog = findall(groot, 'Name', 'Simulation Settings');
+    assert(isscalar(dialog), 'Simulation settings window not found.');
     method = findall(dialog, 'Tag', 'AnalysisMethod');
-    method.Value = 'Gradiente da (0,0)';
+    method.Value = 'Gradient from (0,0)';
     method.ValueChangedFcn(method, []);
     assert(strcmp(findall(dialog, 'Tag', 'GradientMaxCalls').Enable, 'on'));
     gridPoints = findall(dialog, 'Tag', 'GridPoints');
@@ -26,13 +26,13 @@ for target = {'Curvature', 'RES STRESS'}
     assert(numel(findall(app.UIFigure, 'Tag', 'OptimizationPath')) == 2);
     assert(~isempty(app.CurrentDetailData) && isfield(app.CurrentDetailData, 'Sigma_Res'));
     fprintf('UI_GRADIENT_OK %s %d calls\n', target{1}, app.GridResults.GradientCalls);
-    delete(findall(groot, 'Name', 'Risultato gradiente'));
+    delete(findall(groot, 'Name', 'Gradient Result'));
 end
 
 app.Drop_OptMode.Value = 'Curvature';
 app.Btn_Run.ButtonPushedFcn(app.Btn_Run, []);
-dialog = findall(groot, 'Name', 'Impostazioni Simulazione');
-assert(strcmp(findall(dialog, 'Tag', 'AnalysisMethod').Value, 'Griglia + fitter'));
+dialog = findall(groot, 'Name', 'Simulation Settings');
+assert(strcmp(findall(dialog, 'Tag', 'AnalysisMethod').Value, 'Grid + fitter'));
 gridPoints = findall(dialog, 'Tag', 'GridPoints');
 fitterIterations = findall(dialog, 'Tag', 'FitterIterations');
 gridPoints.Value = 3;
