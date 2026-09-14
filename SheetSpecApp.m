@@ -352,7 +352,9 @@ classdef SheetSpecApp < matlab.apps.AppBase
             Sheet.Defects.I_Units = i_unit;
             Sheet.State.Alpha_Final = zeros(51, 1);
             Sheet.State.Eps_Pl_Final = zeros(51, 1);
-            Sheet.State.Sigma_Res = zeros(51, 1);
+            % Stesso profilo lineare mostrato nel grafico lungo lo spessore:
+            % il valore dello slider e' la tensione alla superficie superiore.
+            Sheet.State.Sigma_Res = linspace(-1, 1, 51)' * Sheet.Defects.Sig_Long;
             
             [file, path] = uiputfile('*.sheet', 'Save Sheet Specification');
             if isequal(file,0), return; end

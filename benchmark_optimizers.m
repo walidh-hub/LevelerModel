@@ -19,7 +19,17 @@ p = struct('N', 11, 'P', 90, 'R', 80, 'I_in', 4, 'I_out', 0.5, ...
 if isfield(S, 'State')
     if isfield(S.State, 'Alpha_Final'), p.Initial_Alpha = S.State.Alpha_Final; end
     if isfield(S.State, 'Eps_Pl_Final'), p.Initial_Eps_Pl = S.State.Eps_Pl_Final; end
-    if isfield(S.State, 'Sigma_Res'), p.Initial_Sigma = S.State.Sigma_Res; end
+    if isfield(S.State, 'Sigma_Res')
+        p.Initial_Sigma = S.State.Sigma_Res;
+        isVirginState = all(S.State.Eps_Pl_Final(:) == 0);
+        if isfield(S.State, 'Alpha_Final')
+            isVirginState = isVirginState && all(S.State.Alpha_Final(:) == 0);
+        end
+        if isVirginState && all(p.Initial_Sigma(:) == 0) && ...
+                isfield(S.Defects, 'Sig_Long') && S.Defects.Sig_Long ~= 0
+            p.Initial_Sigma = linspace(-1, 1, 51)' * S.Defects.Sig_Long;
+        end
+    end
 end
 if isfield(S.Mat, 'Rm'), p.Rm = S.Mat.Rm; else, p.Rm = 1.5 * p.Sy; end
 

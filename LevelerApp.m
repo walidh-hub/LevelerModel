@@ -128,6 +128,16 @@ classdef LevelerApp < matlab.apps.AppBase
             base.K0 = S.Defects.K0_Geo;
             base.Initial_Eps_Pl = S.State.Eps_Pl_Final;
             base.Initial_Sigma = S.State.Sigma_Res;
+            % Compatibilita' con i .sheet creati prima che il generatore
+            % salvasse il profilo dello stress longitudinale nello stato.
+            isVirginState = all(S.State.Eps_Pl_Final(:) == 0);
+            if isfield(S.State, 'Alpha_Final')
+                isVirginState = isVirginState && all(S.State.Alpha_Final(:) == 0);
+            end
+            if isVirginState && all(base.Initial_Sigma(:) == 0) && ...
+                    isfield(S.Defects, 'Sig_Long') && S.Defects.Sig_Long ~= 0
+                base.Initial_Sigma = linspace(-1, 1, 51)' * S.Defects.Sig_Long;
+            end
 
             % Rm check (Se non presente, stima safe)
             if isfield(S.Mat, 'Rm'), base.Rm = S.Mat.Rm; else, base.Rm = base.Sy * 1.5; end
