@@ -759,6 +759,13 @@ classdef LevelerApp < matlab.apps.AppBase
 
             f = uifigure('Name', 'Analisi Stress per Rullo', 'Position', [100 100 1100 600]);
             t = tiledlayout(f, 'flow', 'Padding', 'compact', 'TileSpacing', 'compact');
+            max_res = max(abs([D.Roll_Residuals(:); D.Sigma_Res(:)]));
+            max_load = 0;
+            if isfield(D, 'Stress_At_Peaks')
+                max_load = max(abs(D.Stress_At_Peaks(:)));
+            end
+            limit_x = 1.1 * max(max_res, max_load);
+            if limit_x == 0, limit_x = 10; end
 
             % % --- INIZIO AGGIUNTA: Riquadro 0 (Ingresso/Decoiling) ---
             %
@@ -824,14 +831,19 @@ classdef LevelerApp < matlab.apps.AppBase
 
                 ax.Title.String = sprintf('Rullo %d', i);
 
-                % Limiti assi intelligenti
-                max_res = max(abs(D.Roll_Residuals(:)));
-                max_load = 0;
-                if isfield(D, 'Stress_At_Peaks'), max_load = max(abs(D.Stress_At_Peaks(:))); end
-                limit_x = max(max_res, max_load) * 1.1;
-                if limit_x == 0, limit_x = 10; end
                 ax.XLim = [-limit_x, limit_x];
             end
+
+            % Stato residuo finale dopo l'uscita dalla macchina.
+            ax = nexttile(t); hold(ax, 'on'); grid(ax, 'on'); box(ax, 'on');
+            ax.Tag = 'ExitResidualStress';
+            plot(ax, D.Sigma_Res, D.z, 'b.-', 'LineWidth', 1.5, ...
+                'Tag', 'ExitResidualStressProfile');
+            xline(ax, 0, 'k');
+            ax.XLim = [-limit_x, limit_x];
+            ax.Title.String = 'Uscita - Stress residuo';
+            ax.XLabel.String = 'Stress [MPa]';
+            ax.YLabel.String = 'Spessore [mm]';
         end
 
         function openMaterialWindow(app)

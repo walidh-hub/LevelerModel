@@ -36,5 +36,14 @@ assert(abs(withStress.Residual_Stress_Surface - ...
     withoutStress.Residual_Stress_Surface) > 1e-3);
 fprintf('INITIAL_STRESS_OK RMS %.6g vs %.6g MPa\n', ...
     withStress.Residual_Stress_Surface, withoutStress.Residual_Stress_Surface);
+
+app.Btn_ShowStress.ButtonPushedFcn(app.Btn_ShowStress, []);
+stressWindow = findall(groot, 'Name', 'Analisi Stress per Rullo');
+exitAxes = findall(stressWindow, 'Tag', 'ExitResidualStress');
+exitProfile = findall(exitAxes, 'Tag', 'ExitResidualStressProfile');
+assert(isscalar(exitAxes) && isscalar(exitProfile));
+assert(isequal(exitProfile.XData(:), app.CurrentDetailData.Sigma_Res(:)));
+assert(isequal(exitProfile.YData(:), app.CurrentDetailData.z(:)));
+fprintf('EXIT_STRESS_PLOT_OK %d layers\n', numel(exitProfile.XData));
 clear cleanup;
 end
