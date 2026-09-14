@@ -1,0 +1,12 @@
+---
+description: Preserve every completed project revision in Git history
+alwaysApply: true
+---
+
+# Git version history
+
+- At the end of each completed change to this project, create a new Git commit with a descriptive message. A completed change must not be left only in the working tree.
+- Run the relevant checks before committing, and inspect the diff and staged files to avoid including unrelated files or secrets.
+- Do not amend, reset, rebase, force-push, or otherwise rewrite existing commits when saving a new version.
+- Report the new commit hash and any work that could not be committed.
+- If Git prevents a commit, keep the changes intact and tell the user what blocked saving the version.

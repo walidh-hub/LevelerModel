@@ -63,7 +63,8 @@ classdef SheetSpecApp < matlab.apps.AppBase
             subGrid.Layout.Row = row; 
             subGrid.Layout.Column = 1;
             subGrid.ColumnWidth = {40, '1x', 40, 50}; 
-            subGrid.RowHeight = {20, 40};
+            subGrid.RowHeight = {17, 25};
+            subGrid.RowSpacing = 4;
             subGrid.Padding = [0 5 0 5];
             
             lbl = uilabel(subGrid, 'Text', labelText, 'FontWeight', 'bold');
@@ -397,6 +398,7 @@ classdef SheetSpecApp < matlab.apps.AppBase
             
             gl_m = uigridlayout(app.Pnl_Mat, [9, 2]);
             gl_m.RowHeight = {25, 25, 25, 25, 25, 25, 25, 25, 40};
+            gl_m.RowSpacing = 5;
             
             uilabel(gl_m,'Text','E [MPa]:'); app.Edit_E=uieditfield(gl_m,'numeric','Value',210000,'ValueChangedFcn',@(s,e)app.updatePlots());
             uilabel(gl_m,'Text','Yield Sy [MPa]:'); app.Edit_Sy=uieditfield(gl_m,'numeric','Value',300,'ValueChangedFcn',@(s,e)app.updatePlots());
@@ -413,16 +415,18 @@ classdef SheetSpecApp < matlab.apps.AppBase
             app.Pnl_Trans.Layout.Row = 1; 
             app.Pnl_Trans.Layout.Column = 2;
             
-            gl_t = uigridlayout(app.Pnl_Trans, [5, 1]); % 5 rows to include Wave Type
-            gl_t.RowHeight = {60, 60, 60, 60, 40};
+            gl_t = uigridlayout(app.Pnl_Trans, [11, 1]);
+            gl_t.RowHeight = {'1x', 56, '1x', 56, '1x', 56, ...
+                '1x', 56, '1x', 36, '1x'};
+            gl_t.RowSpacing = 0;
 
-            app.createSmartSlider(gl_t, 1, 'Geometric Crossbow [1000/m]', -5, 5, 0.5, 'KT');
-            app.createSmartSlider(gl_t, 2, 'Crossbow Stress [MPa]', -300, 300, 50, 'SigT');
-            app.createSmartSlider(gl_t, 3, 'Wave Height H [mm]', 0, 50, 5, 'H');
-            app.createSmartSlider(gl_t, 4, 'Wave Pitch L [mm]', 100, 2000, 500, 'L');
+            app.createSmartSlider(gl_t, 2, 'Geometric Crossbow [1000/m]', -5, 5, 0.5, 'KT');
+            app.createSmartSlider(gl_t, 4, 'Crossbow Stress [MPa]', -300, 300, 50, 'SigT');
+            app.createSmartSlider(gl_t, 6, 'Wave Height H [mm]', 0, 50, 5, 'H');
+            app.createSmartSlider(gl_t, 8, 'Wave Pitch L [mm]', 100, 2000, 500, 'L');
             
             % Move Wave Type Group here
-            subG_W = uigridlayout(gl_t, [1, 2]); subG_W.Layout.Row = 5; subG_W.ColumnWidth = {'fit','1x'};
+            subG_W = uigridlayout(gl_t, [1, 2]); subG_W.Layout.Row = 10; subG_W.ColumnWidth = {'fit','1x'};
             uilabel(subG_W, 'Text', 'Wave Pattern:');
             app.Drop_WaveType = uidropdown(subG_W, 'Items', {'Edge Waves', 'Center Buckles', 'Balanced (Mixed)'}, 'Value', 'Edge Waves', 'ValueChangedFcn', @(s,e) app.updatePlots());
 
@@ -431,11 +435,12 @@ classdef SheetSpecApp < matlab.apps.AppBase
             app.Pnl_Long.Layout.Row = 2; 
             app.Pnl_Long.Layout.Column = 1;
             
-            gl_l = uigridlayout(app.Pnl_Long, [2, 1]); 
-            gl_l.RowHeight = {60, 60};
+            gl_l = uigridlayout(app.Pnl_Long, [5, 1]);
+            gl_l.RowHeight = {'1x', 56, '1x', 56, '1x'};
+            gl_l.RowSpacing = 0;
             
-            app.createSmartSlider(gl_l, 1, 'Longitudinal Curvature K0 [1000/m]', -5, 5, -0.2, 'K0');
-            app.createSmartSlider(gl_l, 2, 'Surface Residual Stress [MPa]', -300, 300, -100, 'SigL');
+            app.createSmartSlider(gl_l, 2, 'Longitudinal Curvature K0 [1000/m]', -5, 5, -0.2, 'K0');
+            app.createSmartSlider(gl_l, 4, 'Surface Residual Stress [MPa]', -300, 300, -100, 'SigL');
 
             % --- QUADRANT (2,2): SAVE ACTION ---
             BtnGrid = uigridlayout(app.GridControls, [3, 1]);

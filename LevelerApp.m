@@ -10,7 +10,6 @@ classdef LevelerApp < matlab.apps.AppBase
         % Inputs
         Edit_N, Edit_P, Edit_R
         Edit_I_in, Edit_I_out
-        Edit_Fc, Edit_Fl %flessi dei controrulli
         Edit_CoilRad        matlab.ui.control.NumericEditField
 
         % --- ANALISI ---
@@ -18,33 +17,19 @@ classdef LevelerApp < matlab.apps.AppBase
         Drop_AxisY, Edit_MinY, Edit_MaxY
         Drop_OptMode
 
-        % Componenti Nuovi
-        Slider_Width         matlab.ui.control.Slider
-        Lbl_SliderVal        matlab.ui.control.Label
-
-        % Dati Cache per lo Slider
-        StripResultsData     % Cell array che contiene i risultati di N strisce
-        StripYCoords         % Vettore delle coordinate Y corrispondenti
-
-        % Aggiungiamo un 4° asse per lo Stress Residuo (Thickness)
-        Ax_ResStressProfile  matlab.ui.control.UIAxes
-
         % Buttons
-        Btn_Run, Btn_ShowMat, Btn_ShowStress, Btn_ShowHysteresis, Btn_Show3D
-        Btn_LoadSheet, Btn_ExportRes
+        Btn_Run, Btn_ShowStress, Btn_ShowHysteresis
+        Btn_LoadSheet
 
         % Axes
-        Ax_Machine, Ax_Curvature, Ax_Plastic, Ax_StressMap, Ax_CurvMap, Ax_CrossbowMap, Ax_FlatnessMap
+        Ax_Machine, Ax_Curvature, Ax_Plastic, Ax_StressMap, Ax_CurvMap
 
         % Dati
         GridResults, VarMap, CurrentDetailData
         CurrentSheetData % <--- NUOVO: Contiene tutta la struttura caricata dal .sheet
         Lbl_SheetInfo    % <--- NUOVO: Mostra info riassuntive del file caricato
-        SimulationResults
 
         % Export
-        Btn_Save, Btn_Load
-        Btn_ShowInitial
 
     end
 
@@ -60,42 +45,77 @@ classdef LevelerApp < matlab.apps.AppBase
             end
 
             % Crea una piccola finestra di dialogo modale
-            d = uifigure('Name', 'Impostazioni Simulazione', 'Position', [500 400 350 300]);
-            gl = uigridlayout(d, [6, 2]);
+            d = uifigure('Name', 'Impostazioni Simulazione', 'Position', [500 400 390 280]);
+            gl = uigridlayout(d, [5, 2]);
 
-            uilabel(gl, 'Text', 'Modalità Analisi:');
-            modeDrop = uidropdown(gl, 'Items', {'Multi-Strip (3D)', 'Singola Striscia (Veloce)'});
+            uilabel(gl, 'Text', 'Metodo:');
+            methodDrop = uidropdown(gl, 'Items', {'Griglia + fitter', 'Gradiente da (0,0)'}, ...
+                'Tag', 'AnalysisMethod');
 
-            uilabel(gl, 'Text', 'Discretizzazione Larghezza:');
-            stripEdit = uieditfield(gl, 'numeric', 'Value', 11);
-
-            uilabel(gl, 'Text', 'Punti Griglia (Mappa):');
-            gridEdit = uieditfield(gl, 'numeric', 'Value', 10);
+            uilabel(gl, 'Text', 'Punti Griglia (Contour):');
+            gridEdit = uieditfield(gl, 'numeric', 'Value', 10, 'Tag', 'GridPoints');
 
             uilabel(gl, 'Text', 'Iterazioni Fitter:');
-            fitEdit = uieditfield(gl, 'numeric', 'Value', 10);
+            fitEdit = uieditfield(gl, 'numeric', 'Value', 10, 'Tag', 'FitterIterations');
 
-            % --- CORREZIONE QUI ---
-            % Creiamo prima il bottone, poi assegniamo il layout
-            btnStart = uibutton(gl, 'Text', 'AVVIA CALCOLO', ...
-                'ButtonPushedFcn', @(s,e) start(app, d, modeDrop.Value, stripEdit.Value, gridEdit.Value, fitEdit.Value));
+            uilabel(gl, 'Text', 'Max chiamate gradiente:');
+            gradientEdit = uieditfield(gl, 'numeric', 'Value', 100, 'Enable', 'off', ...
+                'Tag', 'GradientMaxCalls');
+            methodDrop.ValueChangedFcn = @(s,e) updateMode();
 
-            % Posizionamento nella griglia (Riga 6, esteso su entrambe le colonne)
-            btnStart.Layout.Row = 6;
+            btnStart = uibutton(gl, 'Text', 'AVVIA CALCOLO', 'Tag', 'StartAnalysis', ...
+                'ButtonPushedFcn', @(s,e) start(app, d, methodDrop.Value, ...
+                    gridEdit.Value, fitEdit.Value, gradientEdit.Value));
+
+            % Posizionamento nella griglia
+            btnStart.Layout.Row = 5;
             btnStart.Layout.Column = [1 2];
 
-            function start(app, diag, mode, nStrips, nGrid, nFit)
-                delete(diag); % Chiude il popup
-                % Passa i parametri alla funzione di calcolo
-                app.runAnalysis(mode, nStrips, nGrid, nFit);
+            function updateMode()
+                isGradient = strcmp(methodDrop.Value, 'Gradiente da (0,0)');
+                if isGradient
+                    fitEdit.Enable = 'off';
+                    gradientEdit.Enable = 'on';
+                else
+                    fitEdit.Enable = 'on';
+                    gradientEdit.Enable = 'off';
+                end
+            end
+
+            function start(app, diag, method, nGrid, nFit, maxGradientCalls)
+                if nGrid < 2 || nGrid ~= floor(nGrid)
+                    uialert(diag, 'Usa almeno 2 punti griglia interi per il contour.', 'Parametri non validi');
+                    return;
+                end
+                if strcmp(method, 'Griglia + fitter')
+                    if nFit < 0 || nFit ~= floor(nFit)
+                        uialert(diag, 'Usa un numero intero non negativo di iterazioni.', 'Parametri non validi');
+                        return;
+                    end
+                else
+                    if maxGradientCalls < 3 || maxGradientCalls ~= floor(maxGradientCalls)
+                        uialert(diag, 'Il gradiente richiede almeno 3 chiamate intere al kernel.', 'Parametri non validi');
+                        return;
+                    end
+                    if ~strcmp(app.Drop_AxisX.Value, 'Intermesh IN [mm]') || ...
+                            ~strcmp(app.Drop_AxisY.Value, 'Intermesh OUT [mm]') || ...
+                            app.Edit_MinX.Value ~= 0 || app.Edit_MinY.Value ~= 0 || ...
+                            app.Edit_MaxX.Value <= 0 || app.Edit_MaxY.Value <= 0
+                        uialert(diag, ...
+                            'Il gradiente richiede X = I_in, Y = I_out, minimi 0 e massimi positivi.', ...
+                            'Assi o intervalli non validi');
+                        return;
+                    end
+                end
+                delete(diag);
+                app.runAnalysis(nGrid, nFit, method, maxGradientCalls);
             end
         end
 
-        function runAnalysis(app, mode, nStrips, nGrid, nFit)
+        function runAnalysis(app, nGrid, nFit, method, maxGradientCalls)
             % 1. Input Base
             base.N = app.Edit_N.Value; base.P = app.Edit_P.Value; base.R = app.Edit_R.Value;
             base.I_in = app.Edit_I_in.Value; base.I_out = app.Edit_I_out.Value;
-            base.Fc = app.Edit_Fc.Value; base.Fl = app.Edit_Fl.Value;
 
             % 2. Recupera Dati Lamiera (da Struttura Caricata)
             S = app.CurrentSheetData;
@@ -106,17 +126,8 @@ classdef LevelerApp < matlab.apps.AppBase
             base.sig0 = base.Sy;
             base.H_kin = S.Mat.H_kin;
             base.K0 = S.Defects.K0_Geo;
-            base.K_crossbow = S.Defects.K_Trans_Geo; % Idem [1/m]
-            base.H_mm = S.Defects.H_mm;
-            base.L_mm = S.Defects.L_mm;
             base.Initial_Eps_Pl = S.State.Eps_Pl_Final;
             base.Initial_Sigma = S.State.Sigma_Res;
-
-            if isfield(S.Defects, 'WaveType')
-                base.WaveType = S.Defects.WaveType;
-            else
-                base.WaveType = 'Edge Waves';
-            end
 
             % Rm check (Se non presente, stima safe)
             if isfield(S.Mat, 'Rm'), base.Rm = S.Mat.Rm; else, base.Rm = base.Sy * 1.5; end
@@ -141,177 +152,283 @@ classdef LevelerApp < matlab.apps.AppBase
             elseif base.ModelType == 3, base.S_sat = S.Mat.P1; base.b_voce = S.Mat.P2;
             end
 
-            % Nota: base.WaveAmp è ridondante se il Kernel usa H e L, % ma lo lasciamo per compatibilità se serve visualizzarlo
-            % WaveAmp (Strain) serve al Kernel per fallback o calcoli rapidi?  % Lo ricalcoliamo coerentemente da H e L per non avere discrepanze.
-            % Calcolo I-Units per Kernel
-            if base.L_mm > 0
-                base.WaveAmp = (base.H_mm / base.L_mm)^2 * 246760;
-            else
-                base.WaveAmp = 0;
-            end
-
-
             % 2. Setup Griglia
             field_x = app.VarMap{strcmp(app.VarMap(:,1), app.Drop_AxisX.Value), 2};
             field_y = app.VarMap{strcmp(app.VarMap(:,1), app.Drop_AxisY.Value), 2};
+            if strcmp(method, 'Gradiente da (0,0)')
+                app.runGradientAnalysis(base, field_x, field_y, maxGradientCalls, nGrid);
+                return;
+            end
             range_x = linspace(app.Edit_MinX.Value, app.Edit_MaxX.Value, nGrid);
             range_y = linspace(app.Edit_MinY.Value, app.Edit_MaxY.Value, nGrid);
 
             [GRID_X, GRID_Y] = meshgrid(range_x, range_y);
             app.GridResults = struct();
-            app.GridResults.FlatnessError = zeros(size(GRID_X));
-            RES_STRESS = zeros(size(GRID_X)); RES_CURV = zeros(size(GRID_X)); RES_XBOW = zeros(size(GRID_X));
+            RES_STRESS = zeros(size(GRID_X)); RES_CURV = zeros(size(GRID_X));
             FAIL_MASK = false(size(GRID_X));
 
-
-            % Vecchio codice prima di integrazione bucling e edgewave
-            % y_norm_sq = (2 * y_strips / base.W).^2;
-            % if strcmpi(base.WaveType, 'Edge Waves')
-            %     profile_y = y_norm_sq;         % Difetto massimo ai bordi
-            % elseif strcmpi(base.WaveType, 'Center Buckles')
-            %     profile_y = (1 - y_norm_sq);   % Difetto massimo al centro
-            % else
-            %     profile_y = (y_norm_sq - 0.5); % Bilanciato
-            % end
-
-            % Parametri Analisi
-            is3D = strcmp(mode, 'Multi-Strip (3D)');
-            y_strips = linspace(-base.W/2, base.W/2, nStrips);
 
             d = uiprogressdlg(app.UIFigure, 'Title', 'Simulazione...', 'Message', 'Calcolo Mappa...');
 
             try
-                isFastMode = strcmp(mode, 'Singola Striscia (Veloce)');
-                
-                if isFastMode
-                    % In modalità veloce, calcoliamo solo il punto centrale della griglia
-                    mid_idx = ceil(numel(GRID_X)/2);
-                    loop_indices = mid_idx;
-                    d.Message = 'Modalità Veloce: Calcolo punto singolo...';
-                    d.Indeterminate = 'on'; 
-                else
-                    % In modalità 3D, calcoliamo tutta la mappa (100 punti)
-                    loop_indices = 1:numel(GRID_X);
-                    d.Message = 'Generazione Mappa Completa...';
-                    d.Indeterminate = 'off';
-                end
-
-
                 total = numel(GRID_X);
-
-                OptsMap.nStrips = 5; % Bastano 5 strisce per stimare la tendenza sulla mappa
-                OptsMap.GridX = []; OptsMap.GridY = []; % Non serve interpolazione qui
+                d.Indeterminate = 'off';
 
                 for k = 1:total
-                    if mod(k,5)==0, d.Value = k/(total*1.2); end
+                    d.Value = k / (total + max(nFit, 1) * 4);
 
                     % Aggiorna parametri macchina per questo punto della griglia
                     p_curr = base;
                     p_curr = app.updatePStruct(p_curr, field_x, GRID_X(k));
                     p_curr = app.updatePStruct(p_curr, field_y, GRID_Y(k));
                     
-                    % >>> CHIAMATA AL NUOVO MOTORE FISICO <<<
-                    % Passiamo 'S' (Lamiera), 'p_curr' (Macchina), 'OptsMap' (Setup)
-                    Res = Leveler_Solver_3D(S, p_curr, OptsMap);
-
-                    % Salvataggio Risultati Scalari nelle Matrici della Mappa
-                    app.GridResults.FlatnessError(k) = Res.Scalar.Flatness;
-                    RES_STRESS(k) = Res.Scalar.Stress;
-                    RES_CURV(k)   = Res.Scalar.Curv;
-                    RES_XBOW(k)   = Res.Scalar.Crossbow;
-                    FAIL_MASK(k)  = Res.Scalar.Fail;
-
-                    % Salvataggio Risultati
-                    app.GridResults.X = GRID_X; app.GridResults.Y = GRID_Y;
-                    app.GridResults.S = RES_STRESS; app.GridResults.C = RES_CURV; app.GridResults.XB = RES_XBOW;
-                    app.GridResults.Fail = FAIL_MASK;
-                    app.GridResults.Base = base; app.GridResults.FieldX = field_x; app.GridResults.FieldY = field_y;
-
-                    % --- OTTIMIZZAZIONE (Fitter) ---
-                    target_mode = app.Drop_OptMode.Value;
-
-                    % Selezione Mappa Obiettivo (per trovare il punto di partenza)
-                    if strcmp(target_mode, 'RES STRESS')
-                        TARGET_MAP = RES_STRESS;
-                    elseif strcmp(target_mode, 'Curvature')
-                        TARGET_MAP = abs(RES_CURV);
-                    elseif strcmp(target_mode, 'Flatness (I-Units)')
-                        TARGET_MAP = app.GridResults.FlatnessError;
-                    else
-                        % Caso Crossbow
-                        TARGET_MAP = abs(app.GridResults.XB);
-                    end
-
-                    [current_min, idx] = min(TARGET_MAP(:));
-                    best_x = GRID_X(idx); best_y = GRID_Y(idx);
-
-                    d.Message = ['Ottimizzazione (' target_mode ')...'];
-                    FIT_X = zeros(nFit, 1);
-                    FIT_Y = zeros(nFit, 1);
-                    step_x = (max(range_x)-min(range_x))/10; step_y = (max(range_y)-min(range_y))/10;
-
-                    for iter = 1:nFit
-                        found_better = false;
-                        % Definiamo i vicini (aggiungiamo Fc e Fl se necessario)
-                        nb = [best_x+step_x, best_y; best_x-step_x, best_y; best_x, best_y+step_y; best_x, best_y-step_y];
-
-                        for n = 1:4
-                            cx = nb(n,1); cy = nb(n,2);
-                            if cx<min(range_x)||cx>max(range_x)||cy<min(range_y)||cy>max(range_y), continue; end
-
-                            p = base; p = app.updatePStruct(p, field_x, cx); p = app.updatePStruct(p, field_y, cy);
-
-                            % Setup rapido per il Fitter
-                            OptsFit.nStrips = 3; % Bastano 3 strisce (Centro/Bordi) per capire la direzione
-                            OptsFit.GridX = []; OptsFit.GridY = [];
-                            
-                            ResFit = Leveler_Solver_3D(S, p, OptsFit);
-
-                            % Selezione Obiettivo da Minimizzare
-                            if strcmp(target_mode, 'Flatness (I-Units)')
-                                val = ResFit.Scalar.Flatness;
-                            elseif strcmp(target_mode, 'RES STRESS')
-                                val = abs(ResFit.Scalar.Stress);
-                            elseif strcmp(target_mode, 'Curvature')
-                                val = abs(ResFit.Scalar.Curv);
-                            else % Crossbow
-                                val = abs(ResFit.Scalar.Crossbow);
-                            end
-
-                            if val < current_min
-                                current_min = val; best_x = cx; best_y = cy; found_better = true;
-                            end
-                        end
-
-                        % Assegnazione diretta (Veloce)
-                        FIT_X(iter) = best_x;
-                        FIT_Y(iter) = best_y;
-
-                        if ~found_better
-                            step_x = step_x / 2;
-                            step_y = step_y / 2;
-                        end
-                        if iter > 2 && step_x < 1e-4, break; end
-                    end
-
-                    app.GridResults.FitPathX = FIT_X; app.GridResults.FitPathY = FIT_Y;
+                    [M, ~] = Leveler_Kernel_CIM(p_curr);
+                    RES_STRESS(k) = M.Residual_Stress_Surface;
+                    RES_CURV(k) = M.Curvature;
+                    FAIL_MASK(k) = M.Max_Total_Stress > base.Rm;
                 end
+
+                app.GridResults.X = GRID_X; app.GridResults.Y = GRID_Y;
+                app.GridResults.S = RES_STRESS; app.GridResults.C = RES_CURV;
+                app.GridResults.Fail = FAIL_MASK;
+                app.GridResults.Base = base; app.GridResults.FieldX = field_x; app.GridResults.FieldY = field_y;
+
+                % Il fitter lavora sugli stessi due risultati della singola striscia.
+                target_mode = app.Drop_OptMode.Value;
+                if strcmp(target_mode, 'RES STRESS')
+                    TARGET_MAP = RES_STRESS;
+                else
+                    TARGET_MAP = abs(RES_CURV);
+                end
+                [current_min, idx] = min(TARGET_MAP(:));
+                best_x = GRID_X(idx); best_y = GRID_Y(idx);
+
+                d.Message = ['Ottimizzazione (' target_mode ')...'];
+                FIT_X = zeros(4*nFit+1, 1); FIT_Y = zeros(4*nFit+1, 1);
+                pathLength = 1;
+                FIT_X(1) = best_x; FIT_Y(1) = best_y;
+                step_x = (max(range_x)-min(range_x))/10;
+                step_y = (max(range_y)-min(range_y))/10;
+
+                for iter = 1:nFit
+                    found_better = false;
+                    nb = [best_x+step_x, best_y; best_x-step_x, best_y; ...
+                          best_x, best_y+step_y; best_x, best_y-step_y];
+                    for n = 1:4
+                        cx = nb(n,1); cy = nb(n,2);
+                        if cx<min(range_x)||cx>max(range_x)||cy<min(range_y)||cy>max(range_y), continue; end
+                        p = base;
+                        p = app.updatePStruct(p, field_x, cx);
+                        p = app.updatePStruct(p, field_y, cy);
+                        [M, ~] = Leveler_Kernel_CIM(p);
+                        if strcmp(target_mode, 'RES STRESS')
+                            val = M.Residual_Stress_Surface;
+                        else
+                            val = abs(M.Curvature);
+                        end
+                        if M.Max_Total_Stress > base.Rm, continue; end
+                        if val < current_min
+                            current_min = val; best_x = cx; best_y = cy; found_better = true;
+                            pathLength = pathLength + 1;
+                            FIT_X(pathLength) = best_x; FIT_Y(pathLength) = best_y;
+                        end
+                    end
+                    if ~found_better
+                        step_x = step_x / 2;
+                        step_y = step_y / 2;
+                    end
+                    if iter > 2 && step_x < 1e-4, break; end
+                end
+                app.GridResults.FitPathX = FIT_X(1:pathLength);
+                app.GridResults.FitPathY = FIT_Y(1:pathLength);
+                app.GridResults.PathX = app.GridResults.FitPathX;
+                app.GridResults.PathY = app.GridResults.FitPathY;
             catch ME
                 close(d); uialert(app.UIFigure, ME.message, 'Errore'); return;
             end
             close(d);
 
             app.updateDetailPlots(best_x, best_y, true);
-            app.Btn_ShowMat.Enable = 'on'; app.Btn_ShowStress.Enable = 'on';
-            app.Btn_ShowHysteresis.Enable = 'on'; app.Btn_Show3D.Enable = 'on'; app.Btn_Save.Enable = 'on';
+            app.Btn_ShowStress.Enable = 'on';
+            app.Btn_ShowHysteresis.Enable = 'on';
+        end
+
+        function runGradientAnalysis(app, base, field_x, field_y, maxCalls, nGrid)
+            if ~strcmp(field_x, 'I_in') || ~strcmp(field_y, 'I_out')
+                uialert(app.UIFigure, ...
+                    'Il gradiente da (0,0) usa I_in sull''asse X e I_out sull''asse Y.', ...
+                    'Assi non validi');
+                return;
+            end
+            if app.Edit_MinX.Value ~= 0 || app.Edit_MinY.Value ~= 0 || ...
+                    app.Edit_MaxX.Value <= 0 || app.Edit_MaxY.Value <= 0
+                uialert(app.UIFigure, ...
+                    'Per il gradiente imposta minimo 0 su entrambi gli assi e massimi positivi.', ...
+                    'Intervallo non valido');
+                return;
+            end
+
+            bounds = [0 app.Edit_MaxX.Value; 0 app.Edit_MaxY.Value];
+            targetMode = app.Drop_OptMode.Value;
+            targetCurvature = strcmp(targetMode, 'Curvature');
+            progress = uiprogressdlg(app.UIFigure, 'Title', 'Gradiente numerico', ...
+                'Message', 'Calcolo dalla configurazione (0,0)...');
+            progress.Indeterminate = 'off';
+            calls = 0;
+
+            try
+                best = [0 0];
+                [bestValue, bestStress, bestCurv, failed] = evaluatePoint(best);
+                if failed, error('Il punto iniziale (0,0) supera Rm.'); end
+                reference = max(bestValue, 1e-12);
+                traceCalls = NaN(1, maxCalls);
+                traceStress = NaN(1, maxCalls);
+                traceCurv = NaN(1, maxCalls);
+                traceX = NaN(1, maxCalls);
+                traceY = NaN(1, maxCalls);
+                traceLength = 1;
+                traceCalls(1) = calls;
+                traceStress(1) = bestStress;
+                traceCurv(1) = bestCurv;
+                traceX(1) = 0; traceY(1) = 0;
+                step = 0.1; % 10% dell'intervallo, come nel benchmark
+                h = 0.01;   % Differenze finite all'1% dell'intervallo
+
+                while calls < maxCalls && step >= 1e-4
+                    gradient = zeros(1, 2);
+                    for dimension = 1:2
+                        plus = best; minus = best;
+                        plus(dimension) = min(1, best(dimension) + h);
+                        minus(dimension) = max(0, best(dimension) - h);
+                        plusValue = bestValue; minusValue = bestValue;
+                        plusFailed = false; minusFailed = false;
+                        if plus(dimension) > best(dimension) && calls < maxCalls
+                            [plusValue, ~, ~, plusFailed] = evaluatePoint(plus);
+                        end
+                        if minus(dimension) < best(dimension) && calls < maxCalls
+                            [minusValue, ~, ~, minusFailed] = evaluatePoint(minus);
+                        end
+                        if plusFailed && minusFailed
+                            gradient(dimension) = 0;
+                        elseif plusFailed || plus(dimension) == best(dimension)
+                            gradient(dimension) = (score(bestValue) - score(minusValue)) ...
+                                / (best(dimension) - minus(dimension));
+                        elseif minusFailed || minus(dimension) == best(dimension)
+                            gradient(dimension) = (score(plusValue) - score(bestValue)) ...
+                                / (plus(dimension) - best(dimension));
+                        else
+                            gradient(dimension) = (score(plusValue) - score(minusValue)) ...
+                                / (plus(dimension) - minus(dimension));
+                        end
+                    end
+
+                    direction = -gradient;
+                    direction(best <= 0 & direction < 0) = 0;
+                    direction(best >= 1 & direction > 0) = 0;
+                    magnitude = norm(direction);
+                    if magnitude < 1e-12 || calls >= maxCalls, break; end
+                    direction = direction / magnitude;
+
+                    improved = false;
+                    for trial = 1:6
+                        if calls >= maxCalls, break; end
+                        candidate = min(1, max(0, best + step * direction));
+                        if all(candidate == best), break; end
+                        [value, stress, curv, candidateFailed] = evaluatePoint(candidate);
+                        if ~candidateFailed && value < bestValue
+                            best = candidate;
+                            bestValue = value;
+                            improved = true;
+                            physical = toPhysical(best);
+                            traceLength = traceLength + 1;
+                            traceCalls(traceLength) = calls;
+                            traceStress(traceLength) = stress;
+                            traceCurv(traceLength) = curv;
+                            traceX(traceLength) = physical(1);
+                            traceY(traceLength) = physical(2);
+                            break;
+                        end
+                        step = step / 2;
+                    end
+                    if improved, step = min(1.2 * step, 0.25); end
+                end
+
+                physical = toPhysical(best);
+                traceCalls = traceCalls(1:traceLength);
+                traceStress = traceStress(1:traceLength);
+                traceCurv = traceCurv(1:traceLength);
+                traceX = traceX(1:traceLength);
+                traceY = traceY(1:traceLength);
+
+                % La griglia serve solo a disegnare i contour: il gradiente
+                % continua a cercare il minimo partendo da (0,0).
+                [GRID_X, GRID_Y] = meshgrid(linspace(bounds(1,1), bounds(1,2), nGrid), ...
+                    linspace(bounds(2,1), bounds(2,2), nGrid));
+                RES_STRESS = zeros(size(GRID_X));
+                RES_CURV = zeros(size(GRID_X));
+                FAIL_MASK = false(size(GRID_X));
+                progress.Value = 0;
+                progress.Message = 'Calcolo contour...';
+                for k = 1:numel(GRID_X)
+                    p = app.updatePStruct(base, field_x, GRID_X(k));
+                    p = app.updatePStruct(p, field_y, GRID_Y(k));
+                    [M, ~] = Leveler_Kernel_CIM(p);
+                    RES_STRESS(k) = M.Residual_Stress_Surface;
+                    RES_CURV(k) = M.Curvature;
+                    FAIL_MASK(k) = M.Max_Total_Stress > base.Rm;
+                    progress.Value = k / numel(GRID_X);
+                end
+                app.GridResults = struct('Mode', 'Gradient', 'Base', base, ...
+                    'FieldX', field_x, 'FieldY', field_y, ...
+                    'X', GRID_X, 'Y', GRID_Y, 'S', RES_STRESS, ...
+                    'C', RES_CURV, 'Fail', FAIL_MASK, ...
+                    'TraceCalls', traceCalls, 'TraceStress', traceStress, ...
+                    'TraceCurv', traceCurv, 'TraceX', traceX, 'TraceY', traceY, ...
+                    'PathX', traceX, 'PathY', traceY, ...
+                    'GradientCalls', calls, 'ContourCalls', numel(GRID_X));
+                close(progress);
+                app.updateDetailPlots(physical(1), physical(2), true);
+                app.Btn_ShowStress.Enable = 'on';
+                app.Btn_ShowHysteresis.Enable = 'on';
+                uialert(app.UIFigure, sprintf([ ...
+                    'I_in = %.4f mm | I_out = %.4f mm\n' ...
+                    'RMS residuo = %.4f MPa\nCurvatura = %.6g 1/m\n' ...
+                    'Chiamate gradiente: %d | contour: %d'], ...
+                    physical(1), physical(2), traceStress(end), traceCurv(end), ...
+                    calls, numel(GRID_X)), ...
+                    'Risultato gradiente');
+            catch ME
+                if isvalid(progress), close(progress); end
+                uialert(app.UIFigure, ME.message, 'Errore gradiente');
+            end
+
+            function physical = toPhysical(u)
+                physical = bounds(:, 1)' + u .* (bounds(:, 2) - bounds(:, 1))';
+            end
+
+            function transformed = score(value)
+                transformed = value / reference;
+                if targetCurvature, transformed = transformed^2; end
+            end
+
+            function [value, stress, curv, isFailed] = evaluatePoint(u)
+                physicalPoint = toPhysical(u);
+                p = app.updatePStruct(base, field_x, physicalPoint(1));
+                p = app.updatePStruct(p, field_y, physicalPoint(2));
+                [M, ~] = Leveler_Kernel_CIM(p);
+                calls = calls + 1;
+                stress = M.Residual_Stress_Surface;
+                curv = abs(M.Curvature) * 1000;
+                isFailed = M.Max_Total_Stress > base.Rm;
+                if targetCurvature, value = curv; else, value = stress; end
+                progress.Value = min(calls / maxCalls, 1);
+                progress.Message = sprintf('%d / %d chiamate al kernel', calls, maxCalls);
+            end
         end
 
         function p = updatePStruct(~, p, field, val)
             p.(field) = val;
             if strcmp(field, 'N'), p.N = round(val); end
-            % Aggiungiamo Fc e Fl per il Fitter
-            if strcmp(field, 'Fc'), p.Fc = val; end
-            if strcmp(field, 'Fl'), p.Fl = val; end
         end
 
         % --- DASHBOARD ---
@@ -344,9 +461,15 @@ classdef LevelerApp < matlab.apps.AppBase
                 % Grid Points
                 plot(ax, res.X(:), res.Y(:), 'k.', 'MarkerSize', 4, 'HitTest','off');
 
-                % Punti Fitter
-                if isfield(res, 'FitPathX') && ~isempty(res.FitPathX)
-                    plot(ax, res.FitPathX, res.FitPathY, 'w.', 'MarkerSize', 8, 'HitTest', 'off');
+                % Percorso dei punti accettati dall'ottimizzatore
+                if isfield(res, 'PathX') && ~isempty(res.PathX)
+                    plot(ax, res.PathX, res.PathY, 'k-', 'LineWidth', 3.5, 'HitTest', 'off');
+                    plot(ax, res.PathX, res.PathY, 'w-o', 'LineWidth', 1.8, ...
+                        'MarkerSize', 5, 'MarkerFaceColor', 'w', 'MarkerEdgeColor', 'k', ...
+                        'HitTest', 'off', 'Tag', 'OptimizationPath');
+                    plot(ax, res.PathX(1), res.PathY(1), 'wo', 'MarkerSize', 10, ...
+                        'LineWidth', 1.5, 'MarkerFaceColor', 'b', 'HitTest', 'off', ...
+                        'Tag', 'OptimizationStart');
                 end
 
                 % Punti Rottura
@@ -356,23 +479,18 @@ classdef LevelerApp < matlab.apps.AppBase
 
                 % Punto Selezionato
                 color = 'r'; if isOptimized, color = 'g'; end
-                plot(ax, sel_x, sel_y, 'wp', 'MarkerSize', 14, 'MarkerFaceColor', color);
+                plot(ax, sel_x, sel_y, 'wp', 'MarkerSize', 14, ...
+                    'MarkerFaceColor', color, 'Tag', 'OptimizationSelection');
 
                 hold(ax, 'off'); ax.Title.String = title_s;
             end
 
-            % Disegna le Mappe
-            safe_contour(app.Ax_StressMap, res.S, 'Residual stress [MPa]');
+            safe_contour(app.Ax_StressMap, res.S, 'Residual stress RMS [MPa]');
             safe_contour(app.Ax_CurvMap, abs(res.C)*1000, 'Curvature [1/m]');
-            safe_contour(app.Ax_FlatnessMap, res.FlatnessError, 'Planarity [I-Units]');
-            safe_contour(app.Ax_CrossbowMap, res.XB * 1000, 'Crossbow [1/m]');
 
             % 2. Aggiorna p con i valori del punto selezionato (X, Y)
             p = app.updatePStruct(p, res.FieldX, sel_x);
             p = app.updatePStruct(p, res.FieldY, sel_y);
-
-            n_slices = 11; % Numero dispari per avere il centro esatto
-            y_slices = linspace(-p.W/2, p.W/2, n_slices);
 
             % 3. Calcola Dettagli per il punto selezionato
             [M, D] = Leveler_Kernel_CIM(p);
@@ -622,108 +740,8 @@ classdef LevelerApp < matlab.apps.AppBase
             ax.YLabel.String = '% Sezione Snervata';
 
 
-            % --- 4. Profilo Trasversale (Popup) ---
-            % Questo blocco ora usa la 'p' corretta del punto selezionato
-            y_plot = linspace(-p.W/2, p.W/2, 21);
-            stress_y = zeros(size(y_plot));
-
-            if isOptimized && strcmp(app.Btn_Show3D.Enable, 'on') && isfield(app.GridResults, 'FlatnessError')
-                % Se abbiamo già i dati 3D dall'analisi, usali invece di ricalcolare
-            end
-
-            for s = 1:length(y_plot)
-                ps = p; ps.y_coord = y_plot(s);
-                [rs, ~] = Leveler_Kernel_CIM(ps);
-                stress_y(s) = rs.Max_Stress;
-            end
-
-            % Usa una figura con tag fisso per non aprirne mille
-            fig_tag = 'TransverseProfileFig';
-            fig_h = findobj('Type', 'figure', 'Tag', fig_tag);
-            if isempty(fig_h)
-                fig_h = figure('Name','Profilo Trasversale', 'Tag', fig_tag, 'NumberTitle','off','MenuBar','none', 'Position', [900 500 400 300]);
-            else
-                figure(fig_h);
-            end
-
-            ax_prof = gca(fig_h); cla(ax_prof); grid(ax_prof, 'on'); hold(ax_prof, 'on');
-            plot(ax_prof, y_plot, stress_y, 'b-o', 'LineWidth', 1.5, 'MarkerSize', 4);
-            xlabel(ax_prof, 'Larghezza y [mm]'); ylabel(ax_prof, 'Residual Stress [MPa]');
-            title(ax_prof, sprintf('Profilo Trasversale (Fc=%.1f, Fl=%.1f)', p.Fc, p.Fl));
-
-            % Calcolo Planarità Residua (I-Units)
-            xlabel(ax_prof, 'Larghezza y [mm]'); ylabel(ax_prof, 'Residual Stress [MPa]');
-            title(ax_prof, sprintf('Profilo Trasversale (Fc=%.1f, Fl=%.1f)', p.Fc, p.Fl));
-
-            % --- CORREZIONE: RECUPERO PLANARITÀ COERENTE ---
-            % Invece di ricalcolarla qui in modo approssimato, la leggiamo dalla Mappa del Solver
-            if isfield(res, 'FlatnessError')
-                % Interpola il valore esatto della mappa alle coordinate correnti (sel_x, sel_y)
-                planar_err = interp2(res.X, res.Y, res.FlatnessError, sel_x, sel_y);
-            else
-                planar_err = 0;
-            end
-            
-            app.Btn_Show3D.Enable = 'on';
-            % Ora il numero sul bottone sarà identico a quello che vedi colorato nella mappa
-            app.Btn_Show3D.Text = sprintf('Vista 3D (Err: %.1f I-U)', planar_err);
         end
 
-        function show3DSurface(app)
-            if isempty(app.CurrentDetailData) || isempty(app.CurrentSheetData)
-                uialert(app.UIFigure, 'Nessun risultato. Fai RUN prima.', 'Dati Mancanti'); return;
-            end
-
-            S = app.CurrentSheetData;
-            p = app.CurrentDetailData.p; % Prende i parametri del punto selezionato (Stella)
-
-            % Setup Finestra
-            fig_tag = 'Result3DWindow';
-            f = findobj('Type', 'figure', 'Tag', fig_tag);
-            if isempty(f), f = uifigure('Name', 'Risultato Reale HD', 'Tag', fig_tag, 'Color', 'w'); end
-            figure(f); clf(f);
-            ax3D = uiaxes(f, 'Position', [50 50 500 350]);
-
-            d = uiprogressdlg(f, 'Title', 'Rendering 3D', 'Message', 'Calcolo Alta Risoluzione...');
-            
-            % --- CALCOLO HD TRAMITE SOLVER ---
-            OptsHD.nStrips = 51; % Alta risoluzione spaziale
-            OptsHD.GridX = linspace(0, 2000, 150); % Griglia lungitudinale per il plot
-            OptsHD.GridY = linspace(-S.Geo.W/2, S.Geo.W/2, OptsHD.nStrips);
-            
-            Res = Leveler_Solver_3D(S, p, OptsHD);
-            
-            % --- RENDERING ---
-            % Ricostruzione Z Totale (Coil Set + Crossbow + Onde)
-            [X, Y] = meshgrid(OptsHD.GridX, OptsHD.GridY);
-            
-            % Espansione profili sulla griglia
-            K_grid = repmat(Res.Viz.K_Profile', 1, length(OptsHD.GridX));
-            H_grid = repmat(Res.Viz.H_Profile', 1, length(OptsHD.GridX));
-            
-            L_wave = S.Defects.L_mm; if L_wave <= 0, L_wave=500; end
-            
-            Z_Coil  = 0.5 * (K_grid/1000) .* X.^2;
-            Z_Cross = 0.5 * (Res.Scalar.Crossbow/1000) .* Y.^2;
-            Z_Wave  = (H_grid / 2) .* sin(2*pi*X/L_wave);
-            
-            Z_Tot = Z_Coil + Z_Cross + Z_Wave;
-            
-            surf(ax3D, X, Y, Z_Tot, H_grid, 'EdgeColor', 'none', 'FaceColor', 'interp');
-            
-            % Estetica
-            axis(ax3D, 'equal'); view(ax3D, [-45 30]); colormap(ax3D, 'jet');
-            camlight(ax3D, 'headlight'); lighting(ax3D, 'gouraud');
-            title(ax3D, sprintf('Flatness: %.1f I-Units | H_{res}: %.2f mm', Res.Scalar.Flatness, max(Res.Viz.H_Profile)));
-            xlabel(ax3D,'L [mm]'); ylabel(ax3D,'W [mm]'); zlabel(ax3D,'Z [mm]');
-            colorbar(ax3D, 'Label', 'Ampiezza Onda Residua [mm]');
-            
-            % Salviamo il risultato per l'export
-            app.SimulationResults.Final = Res;
-            close(d);
-        end
-
-        % --- POPUP: STRESS RESIDUO + SOTTO CARICO (SENZA LEGENDA) ---
         function openStressWindow(app)
             if isempty(app.CurrentDetailData), return; end
             D = app.CurrentDetailData;
@@ -823,6 +841,7 @@ classdef LevelerApp < matlab.apps.AppBase
 
         function onMapClick(app, src, event)
             if isempty(app.GridResults), return; end
+            if isfield(app.GridResults, 'Mode') && strcmp(app.GridResults.Mode, 'Gradient'), return; end
             pt = event.IntersectionPoint; app.updateDetailPlots(pt(1), pt(2), false);
         end
 
@@ -915,219 +934,6 @@ classdef LevelerApp < matlab.apps.AppBase
             updatePlot(p.t/2);
         end
 
-        function openInitialStateWindow(app)
-            if isempty(app.CurrentSheetData)
-                uialert(app.UIFigure, 'Please load a Sheet file (.sheet) first!', 'Data Missing');
-                return;
-            end
-
-            S = app.CurrentSheetData;
-
-            % --- WINDOW SETUP ---
-            f = uifigure('Name', 'Initial Sheet State - Technical Summary', ...
-                'Position', [150 150 1100 600]);
-
-            gl = uigridlayout(f, [1, 2]);
-            gl.ColumnWidth = {350, '1x'};
-            gl.RowHeight = {'1x'};
-
-            % --- LEFT SIDE: TEXTUAL SUMMARY ---
-            pnlInfo = uipanel(gl, 'Title', 'Sheet Properties & Metallurgy', 'FontWeight', 'bold');
-            pnlInfo.Layout.Row = 1; pnlInfo.Layout.Column = 1;
-
-            gi = uigridlayout(pnlInfo, [18, 2]); % Aumentato il numero di righe
-            gi.RowHeight = repmat({22}, 1, 18);
-            gi.ColumnWidth = {'fit', '1x'};
-
-            % Puntatore riga interno
-            r_idx = 1;
-
-            % --- Helper Function Interna (Sintassi sicura) ---
-            function addRowInfo(lblStr, valStr)
-                l_prop = uilabel(gi, 'Text', lblStr, 'FontWeight', 'bold');
-                l_prop.Layout.Row = r_idx; l_prop.Layout.Column = 1;
-
-                l_val = uilabel(gi, 'Text', valStr);
-                l_val.Layout.Row = r_idx; l_val.Layout.Column = 2;
-
-                r_idx = r_idx + 1;
-            end
-
-            % --- CATEGORIA: GEOMETRY ---
-            l_cat1 = uilabel(gi, 'Text', '--- GEOMETRY ---', 'FontAngle', 'italic', 'FontWeight', 'bold');
-            l_cat1.Layout.Row = r_idx; l_cat1.Layout.Column = [1 2]; r_idx = r_idx + 1;
-
-            addRowInfo('Thickness:', [num2str(S.Geo.t) ' mm']);
-            addRowInfo('Width:', [num2str(S.Geo.W) ' mm']);
-
-            % --- CATEGORIA: MATERIAL ---
-            l_cat2 = uilabel(gi, 'Text', '--- MATERIAL ---', 'FontAngle', 'italic', 'FontWeight', 'bold');
-            l_cat2.Layout.Row = r_idx; l_cat2.Layout.Column = [1 2]; r_idx = r_idx + 1;
-
-            addRowInfo('Young Modulus (E):', [num2str(S.Mat.E) ' MPa']);
-            addRowInfo('Yield Strength (Sy):', [num2str(S.Mat.Sy) ' MPa']);
-            addRowInfo('UTS (sy):', [num2str(S.Mat.Rm) 'MPa']);
-            addRowInfo('Hardening Model:', char(S.Mat.Model));
-            if isfield(S.Mat, 'H_kin')
-                addRowInfo('Kinematic Mod. (H):', [num2str(S.Mat.H_kin) ' MPa']);
-            end
-
-            % --- CATEGORIA: INPUT DEFECTS ---
-            l_cat3 = uilabel(gi, 'Text', '--- INPUT DEFECTS ---', 'FontAngle', 'italic', 'FontWeight', 'bold');
-            l_cat3.Layout.Row = r_idx; l_cat3.Layout.Column = [1 2]; r_idx = r_idx + 1;
-
-            addRowInfo('Curvature K0:', [num2str(S.Defects.K0_Geo) ' 1/m']);
-            addRowInfo('Crossbow KT:', [num2str(S.Defects.K_Trans_Geo) ' 1/m']);
-            addRowInfo('Residual Stress:', [num2str(S.Defects.Sig_Long) ' MPa']);
-            addRowInfo('Wave Height (H):', [num2str(S.Defects.H_mm) ' mm']);
-            addRowInfo('Wave Pitch (L):', [num2str(S.Defects.L_mm) ' mm']);
-
-            if isfield(S.Defects, 'I_Units')
-                addRowInfo('Flatness Error:', [num2str(S.Defects.I_Units, '%.1f') ' I-Units']);
-            end
-
-            % --- PDF REPORT BUTTON ---
-            r_idx = r_idx + 1;
-            btnPDF = uibutton(gi, 'Text', 'GENERATE PDF REPORT', ...
-                'BackgroundColor', [0.6 0 0], 'FontColor', 'w', 'FontWeight', 'bold');
-            btnPDF.Layout.Row = r_idx;
-            btnPDF.Layout.Column = [1 2];
-
-            % --- RIGHT SIDE: 3D PREVIEW ---
-            ax3D = uiaxes(gl);
-            ax3D.Layout.Row = 1; ax3D.Layout.Column = 2;
-
-            % 1. Replica mesh densa di SheetSpecApp
-            [X, Y] = meshgrid(linspace(0, 2000, 150), linspace(-S.Geo.W/2, S.Geo.W/2, 80));
-
-            % 2. Parametri e WaveType (allineato a update3DPreview)
-            H = S.Defects.H_mm;
-            L = S.Defects.L_mm; if L == 0, L = 500; end
-
-            % 3. Logica WaveType
-            y_norm_sq = (2*Y/S.Geo.W).^2;
-            waveType = 'Edge Waves';
-            if isfield(S.Defects, 'WaveType'), waveType = S.Defects.WaveType; end
-
-            if strcmpi(waveType, 'Edge Waves')
-                profile = y_norm_sq;
-            elseif strcmpi(waveType, 'Center Buckles')
-                profile = (1 - y_norm_sq);
-            else
-                profile = (y_norm_sq - 0.5);
-            end
-
-            % 4. CALCOLO GEOMETRIA "ENHANCED" (Come SheetSpecApp riga 159)
-            % Nota il fattore * 10 su H e il K0 diviso per 1000 se non già fatto
-            % Nel generatore K0 è salvato in unità base, qui assumiamo coerenza
-            Z_geo = 0.5 * S.Defects.K0_Geo * X.^2 + 0.5 * S.Defects.K_Trans_Geo * Y.^2;
-
-            % *** IL TRUCCO VISIVO DEL GENERATORE ***
-            % Moltiplica H per 10 per esasperare il difetto nel grafico
-            Z_wave = ( H / 2) * profile .* sin(2*pi*X/L);
-
-            Z_tot = Z_geo + Z_wave;
-
-            % 5. CALCOLO COLORE "HYBRID" (Come SheetSpecApp riga 167)
-            % Il colore è un mix di Stress Longitudinale, Trasversale e Forma Onda
-            Sig_L_val = S.Defects.Sig_Long;
-
-            % Ricostruzione Stress Trasversale (se salvato, altrimenti stima)
-            if isfield(S.Defects, 'Sig_Trans'), Sig_T_peak = S.Defects.Sig_Trans; else, Sig_T_peak = 0; end
-            Sig_T_profile = Sig_T_peak * (y_norm_sq - 0.5);
-
-            % Formula esatta del generatore per i colori
-            ColorData = Sig_L_val + Sig_T_profile + (Z_wave * 2);
-
-            % 6. RENDERING (Come SheetSpecApp riga 169)
-            % Usiamo ColorData come quarto argomento invece di Z_tot per i colori
-            surf(ax3D, X, Y, Z_tot, ColorData, 'EdgeColor', 'none', 'FaceColor', 'interp');
-
-            axis(ax3D, 'equal'); % Fondamentale per il "look" compatto
-            axis(ax3D, 'tight');
-            view(ax3D, [-45 30]);
-
-            colormap(ax3D, 'jet'); % Jet per matchare lo screenshot
-            camlight(ax3D, 'headlight');
-            lighting(ax3D, 'gouraud');
-            grid(ax3D, 'on'); box(ax3D, 'on');
-
-            title(ax3D, ['Initial Surface Preview: ' waveType]);xlabel(ax3D, 'Length [mm]'); ylabel(ax3D, 'Width [mm]'); zlabel(ax3D, 'Z [mm]');
-
-            % Callback PDF (Invariato)
-            btnPDF.ButtonPushedFcn = @(s,e) app.generateInitialPDF(S, ax3D);
-        end
-
-        function generateInitialPDF(app, S, axSource)
-            % Chiede all'utente dove salvare il file
-            [file, path] = uiputfile('Initial_Sheet_Report.pdf', 'Save Technical Report');
-            if isequal(file,0), return; end
-
-            % 1. Cattura l'immagine dal grafico 3D usando exportgraphics
-            % Questa è la funzione standard di MATLAB per catturare gli assi
-            tempImg = [tempname '.png'];
-            try
-                exportgraphics(axSource, tempImg, 'Resolution', 300);
-            catch
-                % Fallback se l'hardware grafico non supporta exportgraphics in background
-                saveas(axSource, tempImg);
-            end
-
-            % 2. Inizio creazione documento (Richiede MATLAB Report Generator)
-            import mlreportgen.dom.*
-            doc = Document(fullfile(path, file), 'pdf');
-
-            % Intestazione
-            p_title = Paragraph('TECHNICAL DATA SHEET: INITIAL STATE', 'Heading1');
-            p_title.Color = 'DarkBlue';
-            p_title.HAlign = 'center';
-            append(doc, p_title);
-            append(doc, HorizontalRule());
-
-            % Sezione Material & Geometry
-            append(doc, Paragraph(['Report Date: ' char(datetime('now'))], 'Normal'));
-            append(doc, Paragraph('--- Material & Geometry Properties ---', 'Heading2'));
-
-            % Preparazione Tabella Dati
-            tableData = {
-                'Property Description', 'Value', 'Unit';
-                'Sheet Thickness', S.Geo.t, 'mm';
-                'Sheet Width', S.Geo.W, 'mm';
-                'Yield Strength (Sy)', S.Mat.Sy, 'MPa';
-                'Young Modulus (E)', S.Mat.E, 'MPa';
-                'Hardening Model', char(S.Mat.Model), '-';
-                'Initial Curvature (K0)', S.Defects.K0_Geo, '1/m';
-                'Initial Crossbow (KT)', S.Defects.K_Trans_Geo, '1/m';
-                'Flatness Error', S.Defects.I_Units, 'I-Units'
-                };
-
-            tbl = Table(tableData);
-            tbl.Border = 'single';
-            tbl.ColSep = 'single';
-            tbl.RowSep = 'single';
-            tbl.Width = '100%';
-            append(doc, tbl);
-
-            % Inserimento Immagine 3D
-            append(doc, Paragraph('--- 3D Initial Surface Preview ---', 'Heading2'));
-            img = Image(tempImg);
-            img.Width = '5.5in'; % Dimensione ottimizzata per foglio A4
-
-            % Centratura immagine tramite un paragrafo
-            p_img = Paragraph('');
-            p_img.HAlign = 'center';
-            append(p_img, img);
-            append(doc, p_img);
-
-            % Chiusura e pulizia
-            close(doc);
-            if exist(tempImg, 'file'), delete(tempImg); end
-
-            % Notifica successo e apertura automatica
-            uialert(app.UIFigure, 'Technical Report Generated Successfully!', 'PDF Export Complete');
-            if ispc, winopen(fullfile(path, file)); end
-        end
-
         function saveSession(app)
             if isempty(app.GridResults), return; end
             [file, path] = uiputfile('Sessione.mat');
@@ -1145,20 +951,13 @@ classdef LevelerApp < matlab.apps.AppBase
                 S = data.Sheet;
                 app.CurrentSheetData = S;
 
-                % Aggiorna Label Informativa
-                i_units = 0;
-                if isfield(S.Defects, 'I_Units'), i_units = S.Defects.I_Units; end
-
-                infoStr = sprintf("Sheet Loaded \nThickness: %.1f mm | Width: %.0f mm\nSy: %.0f MPa | E: %.0f MPa\nDefact: H=%.1f L=%.0f (%.1f IU)", ...
-                    S.Geo.t, S.Geo.W, S.Mat.Sy, S.Mat.E, S.Defects.H_mm, S.Defects.L_mm, i_units);
+                infoStr = sprintf("Sheet Loaded \nThickness: %.1f mm | Width: %.0f mm\nSy: %.0f MPa | E: %.0f MPa", ...
+                    S.Geo.t, S.Geo.W, S.Mat.Sy, S.Mat.E);
 
 
                 app.Lbl_SheetInfo.Text = infoStr;
                 app.Lbl_SheetInfo.FontColor = [0 0.4 0]; % Verde scuro
 
-                % Abilita Anteprima
-                app.Btn_ShowInitial.Enable = 'on';
-                app.Btn_ShowInitial.Visible = 'on';
                 app.Btn_Run.Enable = 'on';
 
             catch
@@ -1175,7 +974,6 @@ classdef LevelerApp < matlab.apps.AppBase
             b = app.GridResults.Base;
             app.Edit_N.Value = b.N; app.Edit_P.Value = b.P; app.Edit_R.Value = b.R;
             app.Edit_I_in.Value = b.I_in; app.Edit_I_out.Value = b.I_out;
-            app.Edit_Fc.Value = b.Fc; app.Edit_Fl.Value = b.Fl;
 
             % Ricostruisce CurrentSheetData dai dati salvati se necessario
             % (Per semplicità, qui ricarichiamo i grafici)
@@ -1183,233 +981,6 @@ classdef LevelerApp < matlab.apps.AppBase
             app.updateDetailPlots(app.GridResults.X(idx), app.GridResults.Y(idx));
         end
 
-        function onSliderChange(app, src, ~)
-            % Callback quando l'utente muove lo slider
-            idx = round(src.Value);
-            app.updateStripPlots(idx);
-        end
-
-        function [S_new, msg_summary] = calculateResidualFlatness(app)
-            % Recupera Dati
-            D = app.CurrentDetailData;
-            p = D.p; 
-            S = app.CurrentSheetData;
-
-            % --- RICALCOLO RIGOROSO PLANARITÀ (Metodo Fibre) ---
-            n_strips = 9; 
-            y_vals = linspace(-S.Geo.W/2, S.Geo.W/2, n_strips);
-            mach_strain = zeros(1, n_strips);
-
-            dl = uiprogressdlg(app.UIFigure, 'Title', 'Calcolo', 'Message', 'Analisi Planarità Residua...');
-            
-            try
-                % A. Calcolo Strain Macchina
-                for i = 1:n_strips
-                    p_sim = p; 
-                    p_sim.y_coord = y_vals(i);
-                    
-                    % Ricostruzione Difetto Input per il Kernel
-                    if S.Defects.L_mm > 0
-                        wav_amp_k = (S.Defects.H_mm / S.Defects.L_mm)^2 * 246760 * 1e-5;
-                    else
-                        wav_amp_k = 0;
-                    end
-                    
-                    y_norm = (2 * y_vals(i) / S.Geo.W).^2;
-                    if strcmpi(S.Defects.WaveType, 'Center Buckles')
-                        prof = 1 - y_norm;
-                    elseif strcmpi(S.Defects.WaveType, 'Balanced')
-                         prof = abs(y_norm - 0.5);
-                    else % Edge Waves
-                        prof = y_norm;
-                    end
-                    
-                    p_sim.K0 = S.Defects.K0_Geo + wav_amp_k * prof;
-                    
-                    [~, d_sim] = Leveler_Kernel_CIM(p_sim);
-                    
-                    if isfield(d_sim, 'Avg_Elongation_Pct')
-                        mach_strain(i) = d_sim.Avg_Elongation_Pct;
-                    else
-                        mach_strain(i) = 0;
-                    end
-                end
-                
-                % B. Strain Ingresso (Geometrico)
-                if S.Defects.L_mm > 0
-                    eps_max_in = (pi^2 * S.Defects.H_mm^2) / (4 * S.Defects.L_mm^2) * 100; 
-                else
-                    eps_max_in = 0;
-                end
-                
-                y_all_norm = (2 * y_vals / S.Geo.W).^2;
-                if strcmpi(S.Defects.WaveType, 'Center Buckles')
-                    prof_vec = 1 - y_all_norm;
-                elseif strcmpi(S.Defects.WaveType, 'Balanced')
-                    prof_vec = abs(y_all_norm - 0.5);
-                else
-                    prof_vec = y_all_norm;
-                end
-                
-                strain_in = eps_max_in * prof_vec;
-                
-                % C. Bilancio Totale
-                total_strain = strain_in + mach_strain;
-                delta_eps = max(total_strain) - min(total_strain);
-                
-                new_I_Units = (delta_eps / 100) * 1e5;
-                
-                L_ref = S.Defects.L_mm; 
-                if L_ref <= 0, L_ref = 500; end
-                new_H_mm = (2 * L_ref / pi) * sqrt(delta_eps / 100);
-                
-                % D. Costruzione Struttura Output
-                S_new = S;
-                S_new.Defects.I_Units = new_I_Units;
-                S_new.Defects.H_mm = new_H_mm;
-                % Gestione robusta Curvatura (se manca, usa fallback)
-                if isfield(D, 'Curvature')
-                    k_res = D.Curvature;
-                elseif isfield(D, 'Kappa')
-                    k_res = D.Kappa(end); % Fallback approssimato
-                else
-                    k_res = 0;
-                end
-
-                S_new.Defects.K0_Geo = k_res;
-
-                % Calcolo Stress Residuo Longitudinale (con segno curvatura)
-                if isfield(D, 'Sigma_Res')
-                    sig_val = max(abs(D.Sigma_Res([1, end])));
-                    S_new.Defects.Sig_Long = sig_val * sign(k_res);
-                end
-                
-                if isfield(D, 'Alpha_Final')
-                    S_new.State.Alpha_Final = D.Alpha_Final;
-                end
-                
-                msg_summary = sprintf('I-Units: %.1f (In: %.1f)\nH_new: %.2f mm\nK0_new: %.4f', ...
-                    new_I_Units, S.Defects.I_Units, new_H_mm, S_new.Defects.K0_Geo);
-                
-                close(dl);
-                
-            catch ME
-                close(dl);
-                rethrow(ME);
-            end
-        end
-
-        function exportResultAsSheet(app)
-            if isempty(app.SimulationResults) || ~isfield(app.SimulationResults, 'Final')
-                uialert(app.UIFigure, 'Apri prima il Risultato 3D per calcolare i dati finali!', 'Info'); return; 
-            end
-            
-            Res = app.SimulationResults.Final;
-            S_new = app.CurrentSheetData;
-            
-            % Sovrascrivi i difetti con quelli calcolati
-            S_new.Defects.I_Units = Res.Scalar.Flatness;
-            S_new.Defects.H_mm    = Res.H_mm_Res;  % Max H residuo
-            S_new.Defects.K0_Geo  = Res.Scalar.Curv;
-            S_new.Defects.K_Trans_Geo = Res.Scalar.Crossbow;
-            S_new.State.Alpha_Final = app.CurrentDetailData.Alpha_Final;
-            S_new.State.Eps_Pl_Final = app.CurrentDetailData.Eps_Pl_Final;
-            S_new.State.Sigma_Res = app.CurrentDetailData.Sigma_Res;
-
-            [file, path] = uiputfile('Processed.sheet');
-            if isequal(file,0), return; end
-            Sheet = S_new;
-            save(fullfile(path, file), 'Sheet');
-            uialert(app.UIFigure, 'Export completato con successo!', 'Saved');
-        end
-
-        function updateStripPlots(app, idx)
-            if isempty(app.StripResultsData), return; end
-
-            % Recupera i dati della striscia selezionata
-            D = app.StripResultsData{idx};
-            y_val = app.StripYCoords(idx);
-            p = D.p;
-
-            % Aggiorna Label
-            app.Lbl_SliderVal.Text = sprintf('Posizione: y = %.0f mm (Striscia %d)', y_val, idx);
-
-            % Salva come "CurrentDetailData" così i popup (Isteresi/Stress) funzionano su questa striscia
-            app.CurrentDetailData = D;
-
-            % --- 1. LINEA ELASTICA (Ax_Machine) ---
-            ax = app.Ax_Machine; cla(ax); hold(ax,'on'); grid(ax,'on'); axis(ax,'equal');
-            % Ricostruzione geometria
-            if isfield(D, 'Kappa') && isfield(D, 'x')
-                theta = cumtrapz(D.x, D.Kappa);
-                y_plot = cumtrapz(D.x, theta);
-                % Shift per visualizzazione (ancorato al rullo 1)
-                R_eff_plot = D.Machine.R + p.t/2;
-                y_start = D.Machine.Yc(1) + R_eff_plot;
-                y_plot = y_plot - y_plot(1) + y_start;
-
-                % Disegna Lamiera
-                X_poly = [D.x; flipud(D.x)];
-                Y_poly = [y_plot + p.t/2; flipud(y_plot - p.t/2)];
-                fill(ax, X_poly, Y_poly, [0.4 0.7 1.0], 'EdgeColor', 'b', 'FaceAlpha', 0.8);
-            end
-            % Disegna Rulli (Semplificato per velocità)
-            plot(ax, D.Machine.Xc, D.Machine.Yc, 'ko', 'MarkerSize', 10, 'LineWidth', 2);
-            ax.Title.String = sprintf('1. Linea Elastica (y=%.0f)', y_val);
-
-            % --- 2. ANDAMENTO CURVATURA (Ax_Curvature) ---
-            ax = app.Ax_Curvature; cla(ax); hold(ax,'on'); grid(ax,'on');
-            plot(ax, D.x, D.Kappa*1000, 'b-', 'LineWidth', 1.5);
-            yline(ax, 0, 'k-');
-
-            % Mostra Curvatura Residua Finale (Output #5 richiesto)
-            if isfield(D, 'Curvature')
-                k_res = D.Curvature * 1000;
-                yline(ax, k_res, 'r--', 'LineWidth', 2);
-                txt = sprintf('Res: %.3f 1/m', k_res);
-                text(ax, max(D.x), k_res, txt, 'VerticalAlignment','bottom','HorizontalAlignment','right','Color','r');
-            end
-            ax.Title.String = '2. Curvatura (blu) e Residua (rosso)';
-
-            % --- 3. TASSO DI PLASTICIZZAZIONE (Ax_Plastic) ---
-            ax = app.Ax_Plastic; cla(ax); hold(ax,'on'); grid(ax,'on');
-            if isfield(D, 'Plastic_Profile')
-                area(ax, D.x, D.Plastic_Profile, 'FaceColor', [1 0.5 0.2], 'FaceAlpha', 0.5);
-            end
-            yline(ax, 80, 'g--', 'Label', 'Target 80%');
-            ylim(ax, [0 100]);
-
-            % --- 4. STRESS RESIDUO PROFILE (Ax_ResStressProfile) ---
-            % Questo è il grafico dello stress residuo finale attraverso lo spessore
-            ax = app.Ax_ResStressProfile; cla(ax); hold(ax,'on'); grid(ax,'on');
-
-            if isfield(D, 'Sigma_Res')
-                plot(ax, D.Sigma_Res, D.z, 'b-o', 'MarkerSize', 3, 'LineWidth', 1.5);
-                xline(ax, 0, 'k-');
-                xlabel(ax, 'Stress [MPa]'); ylabel(ax, 'Spessore z [mm]');
-
-                % Max Stress Residuo Superficiale
-                max_res = max(abs(D.Sigma_Res([1, end])));
-                title(ax, sprintf('4. Stress Residuo (Max: %.0f MPa)', max_res));
-
-                if isfield(D, 'Sigma_History') && isfield(p, 'Rm')
-                    % Trova il massimo stress raggiunto da ogni fibra in tutta la storia
-                    max_stress_per_fiber = max(abs(D.Sigma_History), [], 2);
-                    idx_broken_fibers = find(max_stress_per_fiber > p.Rm);
-
-                    if ~isempty(idx_broken_fibers)
-                        % Plotta una X rossa sullo stress residuo delle fibre rotte
-                        plot(ax, D.Sigma_Res(idx_broken_fibers), D.z(idx_broken_fibers), ...
-                            'rx', 'MarkerSize', 8, 'LineWidth', 1.5);
-
-                        % Aggiunge etichetta warning nel titolo
-                        ax.Title.String = [ax.Title.String ' [BROKEN FIBERS]'];
-                        ax.Title.Color = 'r';
-                    end
-                end
-            end
-
-        end
     end
 
     methods (Access = public)
@@ -1437,8 +1008,6 @@ classdef LevelerApp < matlab.apps.AppBase
             app.VarMap = { ...
                 'Intermesh IN [mm]',        'I_in'; ...
                 'Intermesh OUT [mm]',       'I_out'; ...
-                'Flex Center (Fc) [mm]',    'Fc'; ...
-                'Flex Lateral (Fl) [mm]',   'Fl'; ...
                 'Spessore (t) [mm]',        't'; ...
                 'Snervamento (Sy) [MPa]',   'Sy'; ...
                 'Modulo Young (E) [MPa]',   'E'; ...
@@ -1488,16 +1057,6 @@ classdef LevelerApp < matlab.apps.AppBase
             app.Edit_I_out = uieditfield(sl, 'numeric', 'Value', 0.5);
             app.Edit_I_out.Layout.Row = 8; app.Edit_I_out.Layout.Column = 2;
 
-            l8 = uilabel(sl, 'Text', 'Flex Cen:', 'HorizontalAlignment', 'right');
-            l8.Layout.Row = 9; l8.Layout.Column = 1;
-            app.Edit_Fc = uieditfield(sl, 'numeric', 'Value', 0);
-            app.Edit_Fc.Layout.Row = 9; app.Edit_Fc.Layout.Column = 2;
-
-            l9 = uilabel(sl, 'Text', 'Flex Lat:', 'HorizontalAlignment', 'right');
-            l9.Layout.Row = 10; l9.Layout.Column = 1;
-            app.Edit_Fl = uieditfield(sl, 'numeric', 'Value', 0);
-            app.Edit_Fl.Layout.Row = 10; app.Edit_Fl.Layout.Column = 2;
-
             l_cr = uilabel(sl, 'Text', 'Raggio Coil [mm]:', 'HorizontalAlignment', 'right');
             l_cr.Layout.Row = 11; l_cr.Layout.Column = 1;
             app.Edit_CoilRad = uieditfield(sl, 'numeric', 'Value', 800); % Default 800mm
@@ -1515,28 +1074,17 @@ classdef LevelerApp < matlab.apps.AppBase
             app.Btn_LoadSheet.Layout.Column = [1 2];
 
             % Label Export Lamiera
-            app.Btn_ExportRes = uibutton(sl, 'Text', 'Exp Sheet', ...
-                'BackgroundColor', [0.8 0.4 0], 'FontColor', 'w', 'FontWeight', 'bold', ...
-                'ButtonPushedFcn', @(s,e) app.exportResultAsSheet());
-            app.Btn_ExportRes.Layout.Row = 13;
-            app.Btn_ExportRes.Layout.Column = [3 4];
-
             % Label Informativa (Verde)
             app.Lbl_SheetInfo = uilabel(sl, 'Text', 'No sheet loaded.', ...
                 'FontSize', 10, 'FontColor', [0.5 0.5 0.5], 'VerticalAlignment', 'top', 'WordWrap', 'on');
             app.Lbl_SheetInfo.Layout.Row = 14;
             app.Lbl_SheetInfo.Layout.Column = [1 3];
 
-            app.Btn_ShowInitial = uibutton(sl, 'Text', 'Anteprima Input', 'Visible', 'off', 'Enable', 'off', ...
-                'ButtonPushedFcn', @(s,e) app.openInitialStateWindow());
-            app.Btn_ShowInitial.Layout.Row = 14;
-            app.Btn_ShowInitial.Layout.Column = [3 4];
-
             % --- SEZIONE 4: ANALISI E CALCOLO ---
             app.Drop_AxisX = uidropdown(sl, 'Items', app.VarMap(:,1), 'Value', 'Intermesh IN [mm]');
             app.Drop_AxisX.Layout.Row = 16; app.Drop_AxisX.Layout.Column = [1 2];
 
-            app.Edit_MinX = uieditfield(sl, 'numeric', 'Value', 1, 'Visible', 'on');
+            app.Edit_MinX = uieditfield(sl, 'numeric', 'Value', 0, 'Visible', 'on');
             app.Edit_MinX.Layout.Row = 16; app.Edit_MinX.Layout.Column = 3;
             app.Edit_MaxX = uieditfield(sl, 'numeric', 'Value', 6, 'Visible', 'on');
             app.Edit_MaxX.Layout.Row = 16; app.Edit_MaxX.Layout.Column = 4;
@@ -1551,7 +1099,7 @@ classdef LevelerApp < matlab.apps.AppBase
             app.Edit_MaxY = uieditfield(sl, 'numeric', 'Value', 2, 'Visible', 'on');
             app.Edit_MaxY.Layout.Row = 17; app.Edit_MaxY.Layout.Column = 4;
 
-            app.Drop_OptMode = uidropdown(sl, 'Items', {'RES STRESS', 'Curvature', 'Flatness (I-Units)', 'Crossbow'});
+            app.Drop_OptMode = uidropdown(sl, 'Items', {'RES STRESS', 'Curvature'});
             app.Drop_OptMode.Layout.Row = 18; app.Drop_OptMode.Layout.Column = [1 2];
 
             % Tasto Verde AVVIA
@@ -1574,17 +1122,6 @@ classdef LevelerApp < matlab.apps.AppBase
             app.Btn_ShowHysteresis = uibutton(sl, 'Text', 'Hardening Cycle', 'Enable', 'off', 'ButtonPushedFcn', @(s,e) app.openHysteresisWindow());
             app.Btn_ShowHysteresis.Layout.Row = 21; app.Btn_ShowHysteresis.Layout.Column = [1 2];
 
-            app.Btn_Show3D = uibutton(sl, 'Text', 'Risultato 3D', 'Enable', 'off', 'ButtonPushedFcn', @(s,e) app.show3DSurface());
-            app.Btn_Show3D.Layout.Row = 22; app.Btn_Show3D.Layout.Column = [1 2];
-
-            % % Riga 21: Materiale & 3D
-            % app.Btn_ShowMat = uibutton(sl, 'Text', 'Materiale', 'Enable', 'off', 'ButtonPushedFcn', @(s,e) app.openMaterialWindow());
-            % app.Btn_ShowMat.Layout.Row = 21; app.Btn_ShowMat.Layout.Column = [1 2];
-            %
-            % app.Btn_Show3D = uibutton(sl, 'Text', 'Vista 3D', 'Enable', 'off', 'ButtonPushedFcn', @(s,e) app.show3DSurface());
-            % app.Btn_Show3D.Layout.Row = 21; app.Btn_Show3D.Layout.Column = [3 4];
-
-
             % --- 3. Area Grafici (Layout Avanzato) ---
             % Griglia principale Dashboard: 2 Righe (Sinistra) x 2 Colonne
             app.DashboardGrid = uigridlayout(app.GridLayoutMain, [1, 2]);
@@ -1597,21 +1134,21 @@ classdef LevelerApp < matlab.apps.AppBase
 
             % 1. Macchina
             app.Ax_Machine = uiaxes(LeftGrid);
-            app.Ax_Machine.Title.String = 'Linea Elastica';
+            app.Ax_Machine.Title.String = 'Neutral line';
 
             % 2. Curvatura
             app.Ax_Curvature = uiaxes(LeftGrid);
-            app.Ax_Curvature.Title.String = 'Curvatura Longitudinale';
+            app.Ax_Curvature.Title.String = 'Longitudinal curvature';
 
             % 3. Plasticità
             app.Ax_Plastic = uiaxes(LeftGrid);
-            app.Ax_Plastic.Title.String = 'Tasso Plasticizzazione';
+            app.Ax_Plastic.Title.String = 'Plasticization %';
 
-            % --- COLONNA DESTRA (Mappe + Slider) ---
-            RightPanel = uigridlayout(app.DashboardGrid, [2, 2]);
-            RightPanel.RowHeight = {'1x', '1x'}; % Mappa S, Mappa C, Label, Slider
+            % --- COLONNA DESTRA (Mappe dei parametri macchina) ---
+            RightPanel = uigridlayout(app.DashboardGrid, [2, 1]);
+            RightPanel.RowHeight = {'1x', '1x'};
             RightPanel.Padding = [0 0 0 0];
-            RightPanel.ColumnWidth = {'1x', '1x'};
+            RightPanel.ColumnWidth = {'1x'};
             RightPanel.RowSpacing = 5;
 
             app.Ax_StressMap = uiaxes(RightPanel);
@@ -1624,37 +1161,8 @@ classdef LevelerApp < matlab.apps.AppBase
             app.Ax_CurvMap.Layout.Column = 1;
             app.Ax_CurvMap.ButtonDownFcn = @(s,e) app.onMapClick(s,e);
 
-            app.Ax_FlatnessMap = uiaxes(RightPanel);
-            app.Ax_FlatnessMap.Layout.Row = 2;
-            app.Ax_FlatnessMap.Layout.Column = 2;
-            app.Ax_FlatnessMap.ButtonDownFcn = @(s,e) app.onMapClick(s,e);
-
-            app.Ax_CrossbowMap = uiaxes(RightPanel);
-            app.Ax_CrossbowMap.Layout.Row = 1;
-            app.Ax_CrossbowMap.Layout.Column = 2;
-            app.Ax_CrossbowMap.ButtonDownFcn = @(s,e) app.onMapClick(s,e);
-
-
             % Inizializzazione Dati Vuoti
             app.CurrentSheetData = [];
-
-            % 4. Tasti Flottanti (Posizionati in alto a destra)
-
-            % app.Btn_Show3D = uibutton(app.UIFigure, 'Text', 'Risultato 3D', ...
-            %     'Position', [430 760 120 30], 'Enable', 'off', ...
-            %     'ButtonPushedFcn', @(s,e) app.show3DSurface());
-
-            % % Tasti Sessione
-            % app.Btn_Load = uibutton(app.UIFigure, 'Text', 'Apri Sessione', ...
-            %     'Position', [1130 760 120 30], ...
-            %     'ButtonPushedFcn', @(s,e) app.loadSession());
-            %
-            % app.Btn_Save = uibutton(app.UIFigure, 'Text', 'Salva Sessione', ...
-            %     'Position', [1260 760 120 30], 'Enable', 'off', ...
-            %     'ButtonPushedFcn', @(s,e) app.saveSession());
-            % In LevelerApp.m -> Sezione Tasti Sessione/Export
-
-            % Sotto i tasti di sessione esistenti...
 
         end
     end

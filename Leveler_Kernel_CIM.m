@@ -22,8 +22,6 @@ function [Metrics, Data] = Leveler_Kernel_CIM(p)
     R_eff = p.R + p.t/2;
     
     I_base_long = linspace(p.I_in, p.I_out, p.N)';
-    %y_norm = (2 * p.y_coord / p.W)^2;
-    %Delta_I_y = p.Fc * (1 - y_norm) + p.Fl * y_norm;
     
     Yc_mach = zeros(p.N, 1);
     Target_Surface_Mach = zeros(p.N, 1); % Where the sheet should touch
@@ -35,9 +33,7 @@ function [Metrics, Data] = Leveler_Kernel_CIM(p)
         % 1. Intermesh Base (Tilt)
         intermesh_base = I_base_long(i);
         
-        % 2. Applica Correzione Flex (Fc/Fl) all'Intermesh Efficace
-        % Questo assicura che la modifica di Fc/Fl muova effettivamente i rulli
-        effective_intermesh = intermesh_base; % + Delta_I_y;
+        effective_intermesh = intermesh_base;
 
         if mod(i,2) ~= 0 
             % --- Lower Roller (Fixed Bank) ---
@@ -46,7 +42,7 @@ function [Metrics, Data] = Leveler_Kernel_CIM(p)
             Target_Surface_Mach(i) = 0; 
         else
             % --- Upper Roller (Adjustable Bank) ---
-            % I rulli superiori scendono per creare l'intermesh richiesto (incluso Fc/Fl)
+            % I rulli superiori scendono per creare l'intermesh richiesto
             Yc_mach(i) = R_eff - effective_intermesh; 
             Target_Surface_Mach(i) = Yc_mach(i) - R_eff; % La lamiera passa SOTTO
         end
@@ -416,8 +412,9 @@ function [Metrics, Data] = Leveler_Kernel_CIM(p)
     Metrics.Max_Total_Stress = Metrics.Max_Stress;
 
     Metrics.Curvature = K_Final;
-    Metrics.Residual_Stress_Surface = max(abs(Sigma_Res([1, end])));
-    
+    % Metrics.Residual_Stress_Surface = max(abs(Sigma_Res([1, end])));
+    Metrics.Residual_Stress_Surface = sqrt(mean(Sigma_Res.^2));
+
     Data.x = x_history;
     Data.Kappa = kappa_history;
     Data.Sigma_Res = Sigma_Res;
