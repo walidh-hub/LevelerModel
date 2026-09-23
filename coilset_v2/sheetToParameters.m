@@ -1,0 +1,29 @@
+function p = sheetToParameters(Sheet, machine)
+%SHEETTOPARAMETERS Unico collegamento fra file lamiera e Leveler_Kernel.
+%   machine contiene N, P, R, I_in e I_out; tutte le lunghezze sono in mm.
+%   La validazione delle condizioni macchina resta nel kernel.
+Sheet = normalizeSheet(Sheet);
+if ~isstruct(machine) || ~isscalar(machine)
+    error('Coilset:InvalidMachine', 'La macchina deve essere una struttura scalare.');
+end
+machineFields = {'N', 'P', 'R', 'I_in', 'I_out'};
+p = struct();
+for index = 1:numel(machineFields)
+    name = machineFields{index};
+    if ~isfield(machine, name)
+        error('Coilset:InvalidMachine', 'Manca il parametro macchina %s.', name);
+    end
+    p.(name) = machine.(name);
+end
+p.t = Sheet.Geo.t;
+p.W = Sheet.Geo.W;
+p.E = Sheet.Mat.E;
+p.Sy = Sheet.Mat.Sy;
+p.Rm = Sheet.Mat.Rm;
+p.H_iso = Sheet.Mat.H_iso;
+p.H_kin = Sheet.Mat.H_kin;
+p.K0 = Sheet.Defects.K0_Geo;
+p.Initial_Sigma = Sheet.State.Sigma_Res;
+p.Initial_Eps_Pl = Sheet.State.Eps_Pl_Final;
+p.Initial_Alpha = Sheet.State.Alpha_Final;
+end
