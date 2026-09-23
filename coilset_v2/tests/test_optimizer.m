@@ -114,7 +114,7 @@ verifyError(testCase, @() optimizeIntermesh(struct('Rm', 250), [0 1; 0 1], optio
     'Leveler:InvalidCallbackResult');
 end
 
-function testExplorerLimitsSelectActualPointAndGuardApply(testCase)
+function testExplorerLimitsSelectActualPointAndAllowInspection(testCase)
 assumeTrue(testCase, usejava('jvm'), 'Il test grafico richiede la JVM MATLAB.');
 options = settings(@syntheticKernel);
 options.RefinementRounds = 0;
@@ -139,12 +139,12 @@ explorer.updateLimits();
 verifyEqual(testCase, char(explorer.ApplyButton.Enable), 'on');
 explorer.MaxStress.Value = result.Objectives(index, 1) / 2;
 explorer.updateLimits();
-verifyEqual(testCase, char(explorer.ApplyButton.Enable), 'off');
+verifyEqual(testCase, char(explorer.ApplyButton.Enable), 'on');
 verifyNotEmpty(testCase, findall(explorer.Axes, 'Tag', 'StressExcluded'));
 verifyNotEmpty(testCase, findall(explorer.Axes, 'Tag', 'CurvatureExcluded'));
 applied = [];
 explorer.ApplyButton.ButtonPushedFcn([], []);
-verifyEmpty(testCase, applied);
+verifyEqual(testCase, applied, result.Points(index, :));
 verifyError(testCase, @() explorer.selectPoint(1000), 'Leveler:InvalidSelection');
 
     function recordSelection(in, out)
@@ -169,13 +169,14 @@ verifyEqual(testCase, explorer.SelectedIndex, 9);
 explorer.ApplyButton.ButtonPushedFcn([], []);
 verifyEqual(testCase, applied, result.Points(9, :));
 
-% Anche cambiando un controllo senza l'evento, Applica ricontrolla i limiti.
+% Anche cambiando un controllo senza l'evento, la vista aggiorna i limiti;
+% ispezionare un campione escluso non lo rende ammissibile.
 explorer.LimitStress.Value = true;
 explorer.MaxStress.Value = 0;
 applied = [];
 explorer.ApplyButton.ButtonPushedFcn([], []);
-verifyEmpty(testCase, applied);
-verifyEqual(testCase, char(explorer.ApplyButton.Enable), 'off');
+verifyEqual(testCase, applied, result.Points(9, :));
+verifyEqual(testCase, char(explorer.ApplyButton.Enable), 'on');
 verifyTrue(testCase, contains(explorer.SummaryLabel.Text, '0 punti nei limiti'));
 verifyEqual(testCase, explorer.SelectedIndex, 9);
 

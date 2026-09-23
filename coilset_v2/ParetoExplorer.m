@@ -2,8 +2,11 @@ classdef ParetoExplorer < handle
     %PARETOEXPLORER Selezione di soluzioni effettivamente simulate.
     % explorer = ParetoExplorer(result, @(in,out) callback(in,out))
     % I limiti sono soglie massime sugli obiettivi, inclusive. Le aree grigie
-    % sono escluse dalla scelta applicabile. Non viene interpolata alcuna
-    % soluzione fra i punti: ogni selezione corrisponde a una riga di Points.
+    % indicano i punti esclusi dai vincoli, ancora ispezionabili in macchina.
+    % Ogni selezione corrisponde a una riga di Points e aggiorna il callback;
+    % non viene interpolata alcuna soluzione fra i punti.
+    % Un terzo argomento initialIndex allinea una vista macchina esistente
+    % senza notificarla; [] indica che il suo punto non e' nel campione.
 
     properties
         UIFigure
@@ -24,15 +27,20 @@ classdef ParetoExplorer < handle
         ApplyFcn
         Eligible
         PlotLimits
+        IsApplying = false
+        UnselectedText = 'Nessun punto ammissibile disponibile. Ampliare il dominio o verificare i parametri.'
     end
 
     methods
-        function app = ParetoExplorer(result, applyFcn)
+        function app = ParetoExplorer(result, applyFcn, initialIndex)
             if nargin < 2, applyFcn = []; end
             if ~isempty(applyFcn) && ~isa(applyFcn, 'function_handle')
                 error('Leveler:InvalidCallback', 'La selezione deve usare una funzione callback.');
             end
             app.Result = result;
+            if nargin >= 3 && ~isempty(initialIndex)
+                app.validateSelection(initialIndex);
+            end
             app.ApplyFcn = applyFcn;
             app.Eligible = false(size(result.Feasible));
             finiteFeasible = result.Feasible(:) & all(isfinite(result.Objectives), 2);
@@ -77,7 +85,7 @@ classdef ParetoExplorer < handle
                 'ValueChangedFcn', @(~,~) app.updateLimits(), 'Tag', 'MaxCurvature');
             app.MaxCurvature.Layout.Row = 4;
             hint = uilabel(side, 'Text', ...
-                'La zona grigia supera i limiti. I punti esattamente sulla soglia sono ammessi.', ...
+                'La zona grigia supera i limiti. Tutti i punti restano ispezionabili.', ...
                 'WordWrap', 'on', 'FontColor', [0.35 0.35 0.35]);
             hint.Layout.Row = 5;
             heading = uilabel(side, 'Text', 'Scegli nel grafico o nell''elenco', ...
@@ -94,16 +102,21 @@ classdef ParetoExplorer < handle
             if isempty(indices)
                 items = {'Nessun punto ammissibile'};
                 indices = 0;
+            else
+                % Una voce esplicita evita di mostrare un campione precedente
+                % quando la macchina sta visualizzando un punto non valutato.
+                items = [{'Nessun campione selezionato'}, items];
+                indices = [0; indices(:)];
             end
             app.PointSelector = uidropdown(side, 'Items', items, ...
                 'ItemsData', indices(:)', 'Value', indices(1), ...
-                'ValueChangedFcn', @(source,~) app.selectPoint(source.Value), ...
+                'ValueChangedFcn', @(source,~) app.onPointSelected(source.Value), ...
                 'Enable', app.onOff(any(finiteFeasible)), 'Tag', 'ParetoPointSelector');
             app.PointSelector.Layout.Row = 7;
             app.DetailLabel = uilabel(side, 'Text', '', ...
                 'VerticalAlignment', 'top', 'WordWrap', 'on', 'Tag', 'ParetoDetails');
             app.DetailLabel.Layout.Row = 8;
-            app.ApplyButton = uibutton(side, 'Text', 'Applica intermesh', ...
+            app.ApplyButton = uibutton(side, 'Text', 'Aggiorna vista macchina', ...
                 'ButtonPushedFcn', @(~,~) app.applySelection(), ...
                 'Tag', 'ApplyIntermesh', 'Enable', 'off');
             app.ApplyButton.Layout.Row = 9;
@@ -119,12 +132,20 @@ classdef ParetoExplorer < handle
             footer.Layout.Row = 2;
             footer.Layout.Column = [1 2];
 
-            if ~isempty(result.ParetoIndices)
-                app.SelectedIndex = result.ParetoIndices(1);
-            elseif any(finiteFeasible)
-                app.SelectedIndex = find(finiteFeasible, 1);
+            if nargin >= 3
+                if isempty(initialIndex)
+                    app.clearSelection();
+                else
+                    app.selectPoint(initialIndex, false);
+                end
+            else
+                if ~isempty(result.ParetoIndices)
+                    app.SelectedIndex = result.ParetoIndices(1);
+                elseif any(finiteFeasible)
+                    app.SelectedIndex = find(finiteFeasible, 1);
+                end
+                app.applySelection();
             end
-            app.updateLimits();
         end
 
         function updateLimits(app)
@@ -147,18 +168,30 @@ classdef ParetoExplorer < handle
             app.updateDetails();
         end
 
-        function selectPoint(app, index)
-            % Metodo pubblico utile anche per testare una selezione esatta.
-            if ~isnumeric(index) || ~isscalar(index) || ~isfinite(index) || ...
-                    index ~= fix(index) || index < 1 || ...
-                    index > size(app.Result.Points, 1) || ...
-                    ~app.Result.Feasible(index) || ...
-                    any(~isfinite(app.Result.Objectives(index, :)))
-                error('Leveler:InvalidSelection', 'Selezionare un punto simulato e ammissibile.');
-            end
+        function selectPoint(app, index, notify)
+            % notify=false allinea il Pareto a una selezione fatta altrove,
+            % senza rimandare il medesimo evento alla finestra principale.
+            if nargin < 3, notify = true; end
+            validateattributes(notify, {'logical'}, {'scalar'});
+            if notify && app.IsApplying, return; end
+            app.validateSelection(index);
             app.SelectedIndex = index;
-            app.drawPlot();
-            app.updateDetails();
+            if notify
+                app.applySelection();
+            else
+                app.updateLimits();
+            end
+        end
+
+        function clearSelection(app, message)
+            % Non modifica la macchina: nessun campione rappresenta il punto
+            % che essa sta mostrando, quindi non esiste una selezione Pareto.
+            if nargin < 2
+                message = 'Punto della macchina non presente fra i campioni ammissibili.';
+            end
+            app.SelectedIndex = [];
+            app.UnselectedText = message;
+            app.updateLimits();
         end
 
         function delete(app)
@@ -170,9 +203,30 @@ classdef ParetoExplorer < handle
     end
 
     methods (Access = private)
+        function validateSelection(app, index)
+            if ~isnumeric(index) || ~isreal(index) || ~isscalar(index) || ~isfinite(index) || ...
+                    index ~= fix(index) || index < 1 || ...
+                    index > size(app.Result.Points, 1) || ...
+                    ~app.Result.Feasible(index) || ...
+                    any(~isfinite(app.Result.Objectives(index, :)))
+                error('Leveler:InvalidSelection', 'Selezionare un punto simulato e ammissibile.');
+            end
+        end
+
+        function onPointSelected(app, index)
+            if index == 0
+                app.clearSelection('Nessun campione selezionato. Scegliere un punto da ispezionare.');
+            else
+                app.selectPoint(index);
+            end
+        end
+
         function drawPlot(app)
             ax = app.Axes;
-            cla(ax);
+            % cla senza reset conserva gli oggetti HandleVisibility='off':
+            % cerchi di selezione e zone escluse si accumulerebbero nel tempo.
+            cla(ax, 'reset');
+            ax.Tag = 'ParetoAxes';
             hold(ax, 'on');
             ranges = app.PlotLimits;
             if app.LimitStress.Value && app.MaxStress.Value < ranges(1, 2)
@@ -215,7 +269,7 @@ classdef ParetoExplorer < handle
                 row = values(app.SelectedIndex, :);
                 plot(ax, row(1), row(2), 'o', 'MarkerSize', 12, ...
                     'MarkerEdgeColor', [0.08 0.08 0.08], 'LineWidth', 2, ...
-                    'HandleVisibility', 'off', 'HitTest', 'off');
+                    'HandleVisibility', 'off', 'HitTest', 'off', 'Tag', 'ParetoSelection');
             end
             xlabel(ax, 'Tensione residua RMS [MPa]');
             ylabel(ax, '|Curvatura finale| [1/m]');
@@ -229,7 +283,8 @@ classdef ParetoExplorer < handle
         end
 
         function selectFromPlot(app, event)
-            if isprop(event, 'IntersectionPoint')
+            if isprop(event, 'IntersectionPoint') || ...
+                    (isstruct(event) && isfield(event, 'IntersectionPoint'))
                 position = event.IntersectionPoint(1:2);
             else
                 point = app.Axes.CurrentPoint;
@@ -252,7 +307,8 @@ classdef ParetoExplorer < handle
                 nnz(app.Eligible), nnz(app.Result.Feasible), app.Result.EvaluationCount);
             app.ApplyButton.Enable = 'off';
             if isempty(app.SelectedIndex)
-                app.DetailLabel.Text = 'Nessun punto ammissibile disponibile. Ampliare il dominio o verificare i parametri.';
+                app.PointSelector.Value = 0;
+                app.DetailLabel.Text = app.UnselectedText;
                 return;
             end
             index = app.SelectedIndex;
@@ -275,19 +331,26 @@ classdef ParetoExplorer < handle
                 'Tensione residua RMS: %.6g MPa\n' ...
                 '|Curvatura finale|: %.6g 1/m\n\n%s\n\n%s'], ...
                 index, point(1), point(2), values(1), values(2), membership, state);
-            app.ApplyButton.Enable = app.onOff(app.Eligible(index) && ~isempty(app.ApplyFcn));
+            app.ApplyButton.Enable = app.onOff(~isempty(app.ApplyFcn));
         end
 
         function applySelection(app)
-            % Controllo ripetuto qui: una selezione esclusa non puo' essere
-            % applicata neppure invocando direttamente la callback del bottone.
+            % I vincoli determinano l'ammissibilita', non la possibilita' di
+            % ispezionare un campione. Entrambe le finestre mostrano lo stesso
+            % punto anche se il dettaglio lo segnala come escluso dai limiti.
+            if app.IsApplying, return; end
             app.updateLimits();
-            if isempty(app.SelectedIndex) || isempty(app.ApplyFcn) || ...
-                    ~app.Eligible(app.SelectedIndex)
+            if isempty(app.SelectedIndex) || isempty(app.ApplyFcn)
                 return;
             end
             point = app.Result.Points(app.SelectedIndex, :);
+            app.IsApplying = true;
+            cleanup = onCleanup(@() app.finishApply());
             app.ApplyFcn(point(1), point(2));
+        end
+
+        function finishApply(app)
+            if isvalid(app), app.IsApplying = false; end
         end
     end
 

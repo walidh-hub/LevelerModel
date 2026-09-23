@@ -132,14 +132,33 @@ classdef LevelerApp < matlab.apps.AppBase
             end
             app.Btn_ShowStress.Enable = 'on';
             app.Btn_ShowHysteresis.Enable = 'on';
+            % Le due finestre mostrano sempre lo stesso campione. Il flag
+            % false aggiorna il Pareto senza richiamare questa callback.
+            if ~isempty(app.ParetoWindow) && isvalid(app.ParetoWindow) && ~isempty(app.GridResults)
+                index = find(all(app.GridResults.Points == [inlet outlet],2) & ...
+                    app.GridResults.Feasible(:) & all(isfinite(app.GridResults.Objectives),2),1);
+                if isempty(index)
+                    app.ParetoWindow.clearSelection();
+                elseif ~isequal(app.ParetoWindow.SelectedIndex,index)
+                    app.ParetoWindow.selectPoint(index,false);
+                end
+            end
         end
 
         function openPareto(app)
             if app.IsRunning, return; end
             if isempty(app.GridResults) || isempty(app.GridResults.ParetoIndices), return; end
             app.closePareto();
+            % I campi IN/OUT possono contenere modifiche ancora da simulare.
+            % La selezione rappresenta il risultato effettivamente mostrato.
+            index = [];
+            if ~isempty(app.CurrentDetailData)
+                selected = [app.CurrentDetailData.p.I_in app.CurrentDetailData.p.I_out];
+                index = find(all(app.GridResults.Points == selected,2) & ...
+                    app.GridResults.Feasible(:) & all(isfinite(app.GridResults.Objectives),2),1);
+            end
             app.ParetoWindow = ParetoExplorer(app.GridResults, ...
-                @(inlet,outlet) app.selectIntermesh(inlet,outlet));
+                @(inlet,outlet) app.selectIntermesh(inlet,outlet),index);
         end
 
         function saveSession(app, filename)
@@ -149,9 +168,9 @@ classdef LevelerApp < matlab.apps.AppBase
                 if isequal(file, 0), return; end
                 filename = fullfile(folder, file);
             end
-            % I risultati della versione 2 usavano la precedente cinematica
-            % dei rulli inattivi: non possono essere riutilizzati come nuovi.
-            Session.Version = 3;
+            % Le versioni precedenti prescrivevano i contatti in base
+            % all'intermesh: le loro mappe richiedono un nuovo calcolo.
+            Session.Version = 4;
             Session.Sheet = normalizeSheet(app.CurrentSheetData);
             Session.Machine = app.readParameters();
             Session.Bounds = [app.Edit_MinX.Value app.Edit_MaxX.Value; ...
@@ -208,8 +227,8 @@ classdef LevelerApp < matlab.apps.AppBase
             loaded = load(filename, '-mat');
             assert(isfield(loaded,'Session') && isstruct(loaded.Session) && ...
                 isscalar(loaded.Session) && isfield(loaded.Session,'Version') && ...
-                isscalar(loaded.Session.Version) && any(loaded.Session.Version == [2 3]), ...
-                'Leveler:SessionVersion', 'Aprire una sessione coilset di versione 2 o 3.');
+                isscalar(loaded.Session.Version) && any(loaded.Session.Version == [2 3 4]), ...
+                'Leveler:SessionVersion', 'Aprire una sessione coilset di versione 2, 3 o 4.');
             s = loaded.Session;
             sheet = normalizeSheet(s.Sheet);
             if strcmp(sheet.Initial.Reference,'legacy-loaded') && interactive
@@ -217,7 +236,7 @@ classdef LevelerApp < matlab.apps.AppBase
                 if isempty(sheet), return; end
             end
             app.requireFreeSheet(sheet);
-            previousModel = s.Version == 2;
+            previousModel = s.Version < 4;
             if previousModel
                 % Recuperiamo gli input, mai mappe/Pareto calcolati con
                 % un'altra fisica. La sessione corrente cambia solo dopo
@@ -493,20 +512,21 @@ classdef LevelerApp < matlab.apps.AppBase
             for k = 1:p.N
                 fill(ax,d.Machine.Xc(k)+p.R*cos(angle),d.Machine.Yc(k)+p.R*sin(angle), ...
                     [0.85 0.85 0.85],'EdgeColor','k');
-                segment = d.Segments(k);
                 if d.Machine.Active(k)
-                    plot(ax,segment.x_global(end),segment.Deflection(end),'ro','MarkerFaceColor','r');
-                    text(ax,segment.x_global(end),segment.Deflection(end)+(-1)^(k+1)*p.R/2, ...
-                        sprintf('%.4f rad',atan(segment.Slope(end))), ...
+                    contactX = d.Machine.Contact_X(k);
+                    contactY = d.Machine.Contact_Y(k);
+                    plot(ax,contactX,contactY,'ro','MarkerFaceColor','r','Tag','RollContact');
+                    text(ax,contactX,contactY+(-1)^(k+1)*p.R/2, ...
+                        sprintf('%.4f rad',atan(d.Machine.Contact_Slope(k))), ...
                         'HorizontalAlignment','center','Color','r','FontSize',8);
                 end
             end
-            if d.Metrics.No_Contact && ~d.Metrics.Free_Path_Verified
-                title(ax,'No free path through these roller positions');
+            if ~d.Metrics.Contact_Feasible
+                title(ax,'Roll contact geometry not admissible');
             elseif d.Metrics.No_Contact
                 title(ax,'Free sheet path - clearance verified');
             else
-                title(ax,'Machine geometry and elastic line');
+                title(ax,'Machine geometry and roll contacts');
             end
             xlabel(ax,'Length [mm]'); ylabel(ax,'Height [mm]');
             xlim(ax,[min(x)-p.P max(x)+p.P]);

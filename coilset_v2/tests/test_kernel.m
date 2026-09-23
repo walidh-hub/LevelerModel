@@ -28,15 +28,17 @@ function testElasticCoilsetRecoversSignedInitialCurvature(testCase)
     end
 end
 
-function testElasticRollPathAndClampedTables(testCase)
+function testElasticContactHasFreeEndsAndRecoversCoilset(testCase)
     p = parameters();
     p.Sy = 1e7; p.Rm = 2e7;
     p.I_in = 1; p.I_out = 0.3; p.K0 = -1e-4;
     [metrics, data] = Leveler_Kernel(p);
     verifyTrue(testCase, metrics.Converged);
-    verifyEqual(testCase, data.Segments(1).Slope(1), 0, 'AbsTol', 1e-12);
-    verifyEqual(testCase, data.Segments(end).Slope(end), 0, 'AbsTol', 1e-8);
-    verifyEqual(testCase, data.Segments(end).Deflection(end), 0, 'AbsTol', 1e-7);
+    verifyGreaterThan(testCase,abs(data.Segments(1).Slope(1)),1e-5);
+    verifyTrue(testCase,any(data.Machine.Active));
+    verifyGreaterThanOrEqual(testCase,min(data.Machine.Minimum_Clearance),-3e-6);
+    verifyEqual(testCase,sum(data.Machine.Reaction),0,'AbsTol',1e-2);
+    verifyEqual(testCase,sum(data.Machine.Reaction_Moment),0,'AbsTol',1);
     verifyEqual(testCase, metrics.Curvature, p.K0, 'AbsTol', 1e-11);
     verifyEqual(testCase, metrics.Residual_Stress_RMS, 0, 'AbsTol', 1e-6);
 end
@@ -88,9 +90,10 @@ function testInitialStateAndMembraneUnload(testCase)
     p.Initial_Sigma = 50*ones(1, 51); % la normalizzazione accetta anche vettori riga
     [metrics, data] = Leveler_Kernel(p);
     verifyTrue(testCase, metrics.Converged);
-    verifyEqual(testCase, data.Stress_History(1, :), 50*ones(1, 51), 'AbsTol', 1e-10);
+    verifyEqual(testCase, data.Stress_History(1, :), zeros(1, 51), 'AbsTol', 1e-10);
     verifyEqual(testCase, data.Sigma_Res, zeros(51, 1), 'AbsTol', 1e-8);
-    verifyEqual(testCase, data.Unload_Axial_Strain, -50/p.E, 'AbsTol', 1e-12);
+    verifyEqual(testCase, data.Initial_Release_Axial_Strain, -50/p.E, 'AbsTol', 1e-12);
+    verifyEqual(testCase, data.Unload_Axial_Strain, 0, 'AbsTol', 1e-12);
 end
 
 function testRmConstraintSeparateFromConvergence(testCase)
@@ -161,18 +164,19 @@ function testDisengagedFreeStatePreservedEvenWhenFlatteningWouldYield(testCase)
     end
 end
 
-function testNegativeIntermeshDoesNotGuaranteeFreeClearance(testCase)
+function testNegativeIntermeshProducesContactAndPlasticBending(testCase)
     p = parameters();
     p.I_in = -0.5; p.I_out = -0.5; p.K0 = 0.003;
     [metrics,data] = Leveler_Kernel(p);
-    verifyTrue(testCase,metrics.Converged); % ricerca conclusa, non geometria ammissibile
-    verifyFalse(testCase,metrics.Feasible);
-    verifyFalse(testCase,metrics.Contact_Feasible);
+    verifyTrue(testCase,metrics.Converged);
+    verifyTrue(testCase,metrics.Feasible);
+    verifyTrue(testCase,metrics.Contact_Feasible);
     verifyFalse(testCase,metrics.Free_Path_Verified);
-    verifyNotEmpty(testCase,metrics.FailureReason);
-    verifyEqual(testCase,metrics.Curvature,p.K0,'AbsTol',1e-13);
-    verifyEqual(testCase,data.Eps_Pl_Final,zeros(51,1),'AbsTol',1e-12);
-    verifyEqual(testCase,data.Sigma_Res,zeros(51,1),'AbsTol',1e-10);
+    verifyTrue(testCase,any(data.Machine.Active));
+    verifyGreaterThan(testCase,max(data.Eps_Pl_Final),1e-4);
+    verifyGreaterThan(testCase,abs(metrics.Curvature-p.K0),1e-4);
+    verifyGreaterThanOrEqual(testCase,min(data.Machine.Minimum_Clearance),-3e-6);
+    verifyContactClearance(testCase,data,p);
 end
 
 function testFlatDisengagedPathCanTranslateAwayFromLowerRolls(testCase)
@@ -194,34 +198,29 @@ function testDisengagedLegacyLoadedStateIsStillPhysicallyReleased(testCase)
     verifyEqual(testCase,data.Sigma_Res,zeros(51,1),'AbsTol',1e-9);
 end
 
-function testMixedDisengagedTailHasNoForcedFlattening(testCase)
+function testTailAfterLastActualContactHasNoForcedFlattening(testCase)
     p = parameters(); p.I_in = 1.5; p.I_out = -1; p.K0 = -2e-4;
     [metrics,data] = Leveler_Kernel(p);
     verifyTrue(testCase,metrics.Converged);
-    lastContact = find(data.Machine.Active,1,'last');
-    freeIndices = data.x > data.Machine.Xc(lastContact);
+    lastContact = max(data.Machine.Contact_X(data.Machine.Active));
+    freeIndices = data.x > lastContact;
     verifyEqual(testCase,data.Kappa(freeIndices), ...
         repmat(metrics.Curvature,sum(freeIndices),1),'AbsTol',1e-13);
     verifyEqual(testCase,data.Stress_History(freeIndices,:), ...
         repmat(data.Sigma_Res',sum(freeIndices),1),'AbsTol',1e-9);
-    for node = find(~data.Machine.Active)'+1
-        verifyEqual(testCase,metrics.Curvature_Distribution(node), ...
-            mean(metrics.Curvature_Distribution([node-1,node+1])),'AbsTol',1e-10);
-    end
+    verifyContactClearance(testCase,data,p);
 end
 
-function testMixedDisengagedEntryPreservesInitialFreeState(testCase)
-    p = parameters(); p.I_in = -1; p.I_out = 1.5; p.K0 = 0.003;
-    p.Initial_Alpha = 10*linspace(-1,1,51)';
-    p.Initial_Eps_Pl = 0.002*ones(51,1);
+function testNegativeIntermeshElasticContactsPreserveInitialState(testCase)
+    p = parameters(); p.I_in = -0.5; p.I_out = -0.5; p.K0 = 0.003;
+    p.Sy = 1e7; p.Rm = 2e7;
     [metrics,data] = Leveler_Kernel(p);
     verifyTrue(testCase,metrics.Converged);
-    firstContact = find(data.Machine.Active,1,'first');
-    freeIndices = data.x < data.Machine.Xc(firstContact);
-    verifyEqual(testCase,data.Kappa(freeIndices), ...
-        repmat(p.K0,sum(freeIndices),1),'AbsTol',1e-13);
-    verifyEqual(testCase,data.Stress_History(freeIndices,:),zeros(sum(freeIndices),51),'AbsTol',1e-9);
-    verifyEqual(testCase,data.Plastic_Profile(freeIndices),zeros(sum(freeIndices),1));
+    verifyTrue(testCase,any(data.Machine.Active));
+    verifyGreaterThan(testCase,max(abs(data.Stress_History(:))),100);
+    verifyEqual(testCase,metrics.Curvature,p.K0,'AbsTol',1e-12);
+    verifyEqual(testCase,data.Sigma_Res,zeros(51,1),'AbsTol',1e-8);
+    verifyEqual(testCase,data.Eps_Pl_Final,zeros(51,1),'AbsTol',1e-12);
 end
 
 function testFreeTailIncludesAxialStrainFromAsymmetricYielding(testCase)
@@ -233,8 +232,8 @@ function testFreeTailIncludesAxialStrainFromAsymmetricYielding(testCase)
     p.Initial_Sigma = -100*profile/profile(end);
     [metrics,data] = Leveler_Kernel(p);
     verifyTrue(testCase,metrics.Converged);
-    lastContact = find(data.Machine.Active,1,'last');
-    loaded = find(data.x <= data.Machine.Xc(lastContact),1,'last');
+    lastContact = max(data.Machine.Contact_X(data.Machine.Active));
+    loaded = find(data.x <= lastContact,1,'last');
     verifyGreaterThan(testCase,abs(data.Unload_Axial_Strain),1e-7);
     verifyEqual(testCase,data.Axial_Strain_History(1:loaded),zeros(loaded,1));
     verifyEqual(testCase,data.Axial_Strain_History(loaded+1:end), ...
@@ -245,6 +244,76 @@ function testFreeTailIncludesAxialStrainFromAsymmetricYielding(testCase)
     verifyLessThan(testCase,max(abs(data.Stress_History(:,middle))),p.Sy);
     strainFromStress = (data.Stress_History(end,middle)-data.Stress_History(loaded,middle))/p.E;
     verifyEqual(testCase,data.Axial_Strain_History(end),strainFromStress,'AbsTol',1e-12);
+end
+
+function testScreenshotCaseFindsContactsAtNegativeLocalIntermesh(testCase)
+    p = parameters();
+    p.N = 11; p.P = 90; p.R = 80; p.t = 6; p.W = 1500;
+    p.Sy = 300; p.Rm = 450; p.K0 = -0.0002;
+    p.I_in = -1.111; p.I_out = 0.2222;
+    p.Initial_Sigma = initialStressProfile(p.t,[-100 0 0]);
+    [metrics,data] = Leveler_Kernel(p);
+    verifyTrue(testCase,metrics.Feasible);
+    localIntermesh = linspace(p.I_in,p.I_out,p.N)';
+    verifyTrue(testCase,any(data.Machine.Active & localIntermesh < -0.1));
+    verifyFalse(testCase,all(data.Machine.Active));
+    verifyContactClearance(testCase,data,p);
+    active = data.Machine.Active;
+    radius = hypot(data.Machine.Contact_X(active)-data.Machine.Xc(active), ...
+        data.Machine.Contact_Y(active)-data.Machine.Yc(active));
+    verifyEqual(testCase,radius,repmat(p.R+p.t/2,sum(active),1),'AbsTol',3e-3);
+    % Contatto elastico: stress caricato diverso, stato libero conservato.
+    verifyGreaterThan(testCase,max(abs(data.Stress_History(1,:)-data.Stress_History(round(end/2),:))),1);
+    verifyEqual(testCase,data.Sigma_Res,p.Initial_Sigma,'AbsTol',1e-8);
+end
+
+function testContactReactionsAndMirroredMachine(testCase)
+    p = parameters(); p.I_in = 1; p.I_out = 0.3; p.K0 = -1e-4;
+    p.Sy = 1e7; p.Rm = 2e7;
+    [m1,d1] = Leveler_Kernel(p);
+    p.I_in = 0.3; p.I_out = 1;
+    [m2,d2] = Leveler_Kernel(p);
+    verifyTrue(testCase,m1.Converged && m2.Converged);
+    verifyEqual(testCase,d1.Machine.Active,flipud(d2.Machine.Active));
+    lower = mod((1:p.N)',2)==1;
+    verifyGreaterThanOrEqual(testCase,min(d1.Machine.Reaction(lower)),-1e-6);
+    verifyLessThanOrEqual(testCase,max(d1.Machine.Reaction(~lower)),1e-6);
+    verifyEqual(testCase,sum(d1.Machine.Reaction),0,'AbsTol',1e-2);
+    verifyEqual(testCase,sum(d1.Machine.Reaction_Moment),0,'AbsTol',1);
+    x = linspace(0,(p.N-1)*p.P,501)';
+    y1 = sampleDeflection(d1,x);
+    y2 = sampleDeflection(d2,(p.N-1)*p.P-x);
+    verifyEqual(testCase,y1,y2,'AbsTol',2e-3);
+end
+
+function verifyContactClearance(testCase,data,p)
+% Controllo indipendente dai polinomi di distanza usati dal solver.
+% Ogni intervallo, delimitato anche dai nodi interni, e' ricostruito con
+% Hermite cubico usando solo quota e pendenza restituite al frontend.
+    denseX = []; denseY = [];
+    for segment = data.Segments'
+        for k = 1:numel(segment.x_global)-1
+            u = linspace(0,1,11)';
+            L = segment.x_global(k+1)-segment.x_global(k);
+            y = (2*u.^3-3*u.^2+1)*segment.Deflection(k) + ...
+                (u.^3-2*u.^2+u)*L*segment.Slope(k) + ...
+                (-2*u.^3+3*u.^2)*segment.Deflection(k+1) + ...
+                (u.^3-u.^2)*L*segment.Slope(k+1);
+            denseX = [denseX;segment.x_global(k)+L*u]; %#ok<AGROW>
+            denseY = [denseY;y]; %#ok<AGROW>
+        end
+    end
+    for roll = 1:p.N
+        distance = hypot(denseX-data.Machine.Xc(roll),denseY-data.Machine.Yc(roll));
+        verifyGreaterThanOrEqual(testCase,min(distance),p.R+p.t/2-4e-6);
+    end
+end
+
+function y = sampleDeflection(data,x)
+    sourceX = vertcat(data.Segments.x_global);
+    sourceY = vertcat(data.Segments.Deflection);
+    [sourceX,index] = unique(sourceX);
+    y = interp1(sourceX,sourceY(index),x,'pchip');
 end
 
 function p = parameters()

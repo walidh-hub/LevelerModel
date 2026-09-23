@@ -39,10 +39,15 @@ app.setSheet(normalizeSheet());
    alla frontiera. Il budget massimo comprende anche la griglia iniziale.
 4. **OPEN PARETO FRONT** apre il diagramma tensione RMS / curvatura assoluta.
    Cliccare un campione, oppure sceglierlo nell'elenco quando piu punti si
-   sovrappongono. Il pannello riporta gli intermesh e i due risultati.
+   sovrappongono. Il pannello riporta gli intermesh e i due risultati;
+   la macchina e le mappe si aggiornano subito allo stesso campione.
+   Un solo cerchio nero identifica la selezione corrente. Anche selezionando
+   un campione sulle mappe principali si aggiorna la finestra Pareto.
 5. Attivare uno o entrambi i limiti massimi: la regione esclusa diventa grigia.
-   Un punto sulla soglia e ammesso. **Applica intermesh** aggiorna i dettagli
-   della macchina solo se il campione selezionato rispetta i limiti.
+   Un punto sulla soglia e ammesso. Si possono ispezionare anche i campioni
+   oltre i limiti: il dettaglio li indica come esclusi e la macchina mostra
+   comunque lo stesso punto. **Aggiorna vista macchina** ripete l'aggiornamento
+   della vista; non cambia i limiti o l'ammissibilita del campione.
 
 Le soglie filtrano i campioni esistenti; non lanciano una nuova ricerca.
 La frontiera e un'approssimazione sui punti valutati, non una garanzia di ottimo
@@ -70,6 +75,8 @@ e un criterio di esclusione del modello, non una simulazione del danno.
 - `LevelerSuite.m`: sola presentazione e apertura delle due applicazioni.
 - `LevelerApp.m`: input macchina, gestione sessioni, grafici e callback.
 - `Leveler_Kernel.m`: geometria longitudinale, storia costitutiva, scarico.
+- `solveRollerContact.m`: percorso elastico con ostacoli circolari, reazioni
+  unilaterali e verifica della distanza minima lungo i tratti.
 - `SheetSpecApp.m`: preparazione della lamiera e anteprima longitudinale 2D.
 - `linearMaterialStep.m`: unico return mapping per incrudimenti lineari.
 - `validateLevelerParameters.m`: validazione degli ingressi del kernel.
@@ -168,37 +175,45 @@ silenziose di leggi materiali o difetti attivi.
 
 ## Ipotesi e correzioni numeriche
 
-Rimangono la curvatura lineare fra le sezioni dei rulli, la correzione verticale
-del contatto circolare a coordinata longitudinale fissata, le tavole lunghe un
-passo e l'intermesh interpolato linearmente fra ingresso e uscita. Il contatto
-e semplificato: non vengono risolte reazioni unilaterali o deformazioni dei rulli.
-La soglia legacy di inattivazione resta `intermesh locale < -0.1 mm`.
+L'intermesh interpola linearmente le quote dei rulli superiori; quelli
+inferiori restano fissi. Nessun rullo viene escluso in base al segno
+dell'intermesh. Il percorso cerca l'equilibrio di una trave elastica con
+curvatura naturale pari al coilset libero, vincolata unilateralmente dalle
+superfici dei rulli. Un rullo puo spingere la lamiera, ma non attirarla.
+Le estremita sono libere in quota e pendenza: le estensioni coprono almeno
+un passo e l'intero raggio di esclusione dei rulli estremi, senza imporre
+tavole di appiattimento.
 
-Con tutti i rulli disimpegnati si conserva lo stato libero, senza appiattirlo
-prima sulle tavole. Il kernel cerca una traslazione e una pendenza della
-traiettoria parabolica del modello compatibili con i cerchi dei rulli,
-includendo il semispessore della lamiera. Se non trova un passaggio senza
-interferenze, il punto viene escluso dall'ottimizzazione con una motivazione:
-intermesh negativi non garantiscono il passaggio libero di ogni coilset.
-`Metrics.No_Contact` identifica il ramo senza carichi imposti;
-`Metrics.Free_Path_Verified` e `Metrics.Contact_Feasible` ne indicano la
-compatibilita geometrica. Lo stato materiale mostrato per un punto incompatibile
-non e una previsione del trattamento che avverrebbe realmente per contatto.
+La deformata e cubica per tratto, con controllo della distanza minima dai
+cerchi lungo l'intero tratto. Il raggio di esclusione comprende il
+semispessore. Il calcolo aggiunge i contatti necessari e rimuove quelli che
+richiederebbero una reazione di trazione. I marcatori rossi sono collocati
+nei punti di contatto calcolati, anche quando non coincidono con il centro
+longitudinale del rullo.
 
-Nei casi misti i nodi inattivi non impongono piu curvatura nulla: fra i contatti
-si interpola la curvatura; le tratte libere iniziali mantengono il coilset e
-quelle dopo l'ultimo contatto proseguono con lo stato scaricato. Il calcolo
-dei contatti attivi mantiene il modello cinematico precedente, comprese le
-tavole nel sistema geometrico; non risolve le reazioni unilaterali o il
-distacco spontaneo di rulli prescritti come attivi. La verifica completa della
-traiettoria libera riguarda il ramo con tutti i rulli disimpegnati.
+Se il percorso libero passa fra tutti i rulli, lo stato iniziale viene
+conservato. Se incontra un rullo, il calcolo cerca il percorso deviato:
+l'interferenza della sola traiettoria libera non esclude piu il campione.
+`Metrics.No_Contact` indica un passaggio libero;
+`Metrics.Contact_Feasible` indica la compatibilita geometrica del percorso.
+
+Resta un modello sequenziale: la geometria usa la rigidezza elastica e il
+materiale segue poi la storia di curvatura con incrudimento lineare e scarico
+libero. La plasticita non aggiorna la rigidezza del problema di contatto.
+Le reazioni restituite descrivono questo problema geometrico elastico e non
+sono una previsione validata delle forze reali di spianatura. Il materiale
+viene scaricato all'ultimo contatto e la coda prosegue con la curvatura libera
+calcolata. Anche questa coda viene verificata rispetto a tutti i rulli;
+un'interferenza richiede un nuovo calcolo dei contatti, non l'accettazione
+di un percorso che attraversa un rullo.
+Non sono modellati attrito, tiro assiale o deformazione dei rulli.
 
 Sono corretti alcuni problemi del kernel precedente, quindi **i risultati
 numerici non sono identici a quelli della versione originale**:
 
-- E imposto il vincolo di pendenza nulla all'uscita, gia dichiarato nei vecchi
-  commenti ma assente dal sistema di equazioni.
-- La curvatura lineare viene integrata esattamente nella geometria; lo spessore
+- Il contatto dipende dal percorso e dal verso della reazione; non da una
+  soglia locale sull'intermesh o da vincoli sulle tavole virtuali.
+- La curvatura del percorso viene integrata nella geometria; lo spessore
   viene integrato con `trapz`. Non si contano due volte gli estremi.
 - Con `epsilon = -z*(kappa-K0)` lo scarico elastico ha segno
   `kappa_finale = kappa_caricata + M/(E*I)`.
@@ -209,8 +224,8 @@ numerici non sono identici a quelli della versione originale**:
 - L'allungamento del percorso e separato dalla deformazione plastica cumulata,
   che non rappresenta un allungamento assiale con segno.
 
-Il test elastico deve recuperare coilset e profilo residuo iniziali. Il caso
-privo di tensioni iniziali deve restituire RMS nulla.
+Il test elastico deve recuperare coilset e profilo residuo iniziali. In questo
+regime, uno stato iniziale privo di tensioni deve restituire RMS nulla.
 I test plastici verificano equilibrio e ammissibilita dello stato finale.
 Questi controlli verificano la coerenza del modello; il confronto con misure
 sperimentali della macchina resta una validazione distinta.

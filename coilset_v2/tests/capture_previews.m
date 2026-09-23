@@ -20,8 +20,9 @@ options = struct('GridSize',10,'RefinementRounds',2,'MaxEvaluations',180, ...
     'ProgressFcn',@(~) true);
 r = app.runOptimization(options);
 assert(~isempty(r.ParetoIndices),'La prova integrata deve trovare campioni ammissibili.');
-assert(any(strcmp(r.Status,'contact_infeasible')), ...
-    'Le traiettorie libere incompatibili devono essere escluse anche dall''ottimizzatore.');
+negative = r.Points(:,1)<0 & r.Points(:,2)<0;
+assert(any(r.Feasible(negative)), ...
+    'Gli intermesh negativi con coilset devono poter essere trattati dai rulli.');
 app.openPareto();
 viewer = app.ParetoWindow;
 viewer.UIFigure.Visible = 'off';
@@ -36,11 +37,17 @@ exportapp(app.UIFigure,fullfile(output,'simulator.png'));
 exportapp(viewer.UIFigure,fullfile(output,'pareto.png'));
 exportapp(generator.ControlFigure,fullfile(output,'sheet_controls.png'));
 exportapp(generator.GraphFigure,fullfile(output,'sheet_graphs.png'));
-% Lo stesso stato richiesto dall'utente nel punto con rulli disimpegnati.
-% Se la curvatura non entra nel varco, l'UI deve mostrarne l'esclusione.
+% Le configurazioni segnalate dall'utente richiedono contatto anche se
+% l'intermesh d'ingresso e negativo: nessun rullo va attraversato.
 app.selectIntermesh(-6,-2);
+assert(app.CurrentDetailData.Metrics.Feasible);
+assert(any(app.CurrentDetailData.Machine.Active));
 drawnow;
 exportapp(app.UIFigure,fullfile(output,'open_rolls.png'));
+app.selectIntermesh(-1.111,0.2222);
+assert(app.CurrentDetailData.Metrics.Feasible);
+drawnow;
+exportapp(app.UIFigure,fullfile(output,'mixed_contact.png'));
 fprintf('REAL_KERNEL_DEMO: %d evaluations, %d feasible, %d Pareto, %.3f seconds\n', ...
     r.EvaluationCount,nnz(r.Feasible),numel(r.ParetoIndices),r.ElapsedSeconds);
 save(fullfile(output,'preview_results.mat'),'r');

@@ -1,266 +1,154 @@
 function [Metrics, Data] = Leveler_Kernel(p)
-% LEVELER_KERNEL Spianatura longitudinale 2D del coilset.
-% Unita': mm, MPa (= N/mm^2), curvatura firmata 1/mm.
+%LEVELER_KERNEL Spianatura longitudinale 2D con incrudimento misto lineare.
+% Unita': mm, MPa, curvatura firmata 1/mm; epsilon = epsilon0-z*Delta_kappa.
 %
-% Ipotesi conservate dal modello originale:
-% - cinematica di trave a piccole deformazioni: epsilon = -z*(kappa-K0);
-% - curvatura lineare tra le sezioni poste ai centri dei rulli;
-% - correzione verticale del contatto con rullo circolare a x fissata;
-% - intermesh lineare ingresso/uscita, rulli inferiori fissi;
-% - tavole lunghe un passo, passline e pendenza nulle nel solve geometrico;
-% - intermesh locale < -0.1 mm: rullo disimpegnato per convenzione.
-%   Fra contatti la curvatura viene interpolata, non azzerata. Prima del
-%   primo e dopo l'ultimo contatto la lamiera e' libera: le tavole non
-%   introducono incrementi di deformazione in queste tratte.
-%   E' ancora un modello cinematico: non calcola reazioni unilaterali.
-%   Con tutti i rulli disimpegnati verifica anche che una traiettoria
-%   libera possa passare fra i rulli, senza imporre una spianatura.
-%
-% Correzioni rispetto a Leveler_Kernel_CIM:
-% - imposto realmente la pendenza in uscita (prima mancava un'equazione);
-% - integro esattamente la curvatura lineare e uso trapz nello spessore;
-% - scarico libero a forza e momento nulli, anche con plasticita' inversa;
-% - il segno corretto dello scarico elastico e' k_final=k_loaded+M/(E*I),
-%   perche' Delta_sigma=-E*z*Delta_kappa;
-% - deformazione plastica cumulata e allungamento geometrico sono separati.
-%
-% Lo stato iniziale e' riferito a Initial_Kappa (default K0). Dopo lo
-% scarico, Alpha_Final/Eps_Pl_Final sono coerenti con Sigma_Res. Per un
-% passaggio successivo usare K0 = Metrics.Curvature e questi tre vettori.
+% solveRollerContact applica vincoli unilaterali sui cerchi: un intermesh
+% negativo non disattiva un rullo. La geometria minimizza energia elastica;
+% la storia elastoplastica viene integrata successivamente. Le reazioni
+% sono diagnostiche della geometria, non forze elastoplastiche validate.
+% Dopo l'ultimo contatto si scarica a forza/momento nulli. La coda libera
+% viene verificata contro tutti i rulli e, se interferisce, inclusa nella
+% successiva soluzione geometrica. Non si azzera mai la curvatura.
 
     p = validateLevelerParameters(p);
-    samplesPerSpan = 51;
-    layerCount = 51;
-    effectiveRadius = p.R + p.t / 2;
-
-    %% Geometria: due tavole virtuali piu' i rulli reali.
-    machineX = (0:p.N-1)' * p.P;
-    intermesh = linspace(p.I_in, p.I_out, p.N)';
-    lowerRoll = mod((1:p.N)', 2) == 1;
-    machineY = effectiveRadius - intermesh;
-    machineY(lowerRoll) = -effectiveRadius;
-    targets = -intermesh;
-    targets(lowerRoll) = 0;
-    nodeX = [-p.P; machineX; machineX(end) + p.P];
-    targetY = [0; targets; 0];
-    active = [true; intermesh >= -0.1; true];
-    nodeCount = p.N + 2;
-    spanCount = nodeCount - 1;
-
-    % Nessun contatto prescritto: non passare dal percorso piano imposto
-    % dalle tavole. Il rilascio serve solo a eventuali stati legacy caricati.
-    if ~any(active(2:end-1))
-        [Metrics, Data] = disengagedPass(p, machineX, machineY, nodeX, ...
-            targetY, effectiveRadius, samplesPerSpan);
-        return;
-    end
-    firstContact = find(active(2:end-1), 1, 'first');
-    lastContact = find(active(2:end-1), 1, 'last');
-
-    % Matrici di integrazione esatta: y=A*kappa, pendenza=B*kappa.
-    % Per un tratto L: Delta_pendenza=L*(k1+k2)/2;
-    % Delta_y=L*pendenza_in+L^2*(k1/3+k2/6).
-    positionMatrix = zeros(nodeCount);
-    slopeMatrix = zeros(nodeCount);
-    for h = 1:spanCount
-        spanLength = nodeX(h+1) - nodeX(h);
-        slopeMatrix(h+1, :) = slopeMatrix(h, :);
-        slopeMatrix(h+1, h:h+1) = slopeMatrix(h+1, h:h+1) + spanLength/2;
-        positionMatrix(h+1, :) = positionMatrix(h, :) + spanLength*slopeMatrix(h, :);
-        positionMatrix(h+1, h:h+1) = positionMatrix(h+1, h:h+1) + spanLength^2*[1/3, 1/6];
-    end
-
-    %% Newton con Jacobiano analitico e ricerca del passo.
-    curvature = zeros(nodeCount, 1);
-    curvature(2:end-1) = 0.5 * diff(targetY, 2) / p.P^2;
-    geometryTolerance = 1e-7; % mm; residuo di pendenza moltiplicato per P
-    maxGeometryIterations = 100;
-    geometryConverged = false;
+    z = linspace(-p.t/2,p.t/2,51)';
+    % L'interfaccia fornisce uno stato libero. Questo rilascio permette anche
+    % chiamate dirette con uno stato legacy inizialmente vincolato.
+    [initialSigma,initialAlpha,initialPlastic,initialDeltaKappa,initialAxial, ...
+        initialConverged,initialResidual,initialIterations] = unloadSection( ...
+        p.Initial_Sigma,p.Initial_Alpha,p.Initial_Eps_Pl,z,p);
+    initialKappa = p.Initial_Kappa+initialDeltaKappa;
+    release = struct('X',inf,'Kappa',initialKappa);
+    contactConverged = false;
     geometryIterations = 0;
-    for iteration = 1:maxGeometryIterations
-        geometryIterations = iteration;
-        [mismatch, jacobian] = geometryResidual(curvature);
-        if all(isfinite(mismatch)) && norm(mismatch, inf) <= geometryTolerance
-            geometryConverged = true;
-            break;
-        end
-        if any(~isfinite(mismatch)) || any(~isfinite(jacobian(:)))
-            break;
-        end
-        if rcond(jacobian) < 1e-12
-            correction = -pinv(jacobian) * mismatch;
+    for contactIteration = 1:16
+        geometry = solveRollerContact(p,initialKappa,release);
+        geometryIterations = geometryIterations+geometry.Iterations;
+        if any(geometry.Active)
+            lastContactX = max(geometry.Contact_X(geometry.Active));
+            [~,lastLoaded] = min(abs(geometry.X-lastContactX));
         else
-            correction = -jacobian \ mismatch;
+            lastContactX = -inf;
+            lastLoaded = 0;
         end
-        accepted = false;
-        step = 1;
-        for backtrack = 1:16
-            candidate = curvature + step*correction;
-            candidateMismatch = geometryResidual(candidate);
-            if all(isfinite(candidateMismatch)) && norm(candidateMismatch, 2) < norm(mismatch, 2)
-                curvature = candidate;
-                accepted = true;
-                break;
-            end
-            step = step/2;
+        count = numel(geometry.X);
+        stressHistory = repmat(initialSigma',count,1);
+        alphaHistory = repmat(initialAlpha',count,1);
+        plasticHistory = repmat(initialPlastic',count,1);
+        yieldHistory = false(count,51);
+        sigma = initialSigma; alpha = initialAlpha; plastic = initialPlastic;
+        previousKappa = initialKappa;
+        for k = 1:lastLoaded
+            increment = -z*(geometry.Kappa(k)-previousKappa);
+            [sigma,alpha,plastic,yielded] = linearMaterialStep(increment,sigma,alpha,plastic,p);
+            stressHistory(k,:) = sigma';
+            alphaHistory(k,:) = alpha';
+            plasticHistory(k,:) = plastic';
+            yieldHistory(k,:) = yielded';
+            previousKappa = geometry.Kappa(k);
         end
-        if ~accepted
+        [residualStress,finalAlpha,finalPlastic,deltaKappa,axialStrain, ...
+            unloadConverged,unloadResidual,unloadIterations] = ...
+            unloadSection(sigma,alpha,plastic,z,p);
+        finalKappa = previousKappa+deltaKappa;
+        if lastLoaded > 0
+            [releasedGeometry,tailClear] = releaseTail(geometry,lastLoaded,finalKappa,p);
+        else
+            releasedGeometry = geometry;
+            tailClear = geometry.Converged;
+        end
+        if geometry.Converged && tailClear
+            geometry = releasedGeometry;
+            contactConverged = true;
             break;
         end
+        if ~geometry.Converged || lastLoaded==0, break; end
+        release = struct('X',lastContactX,'Kappa',finalKappa);
     end
-    finalMismatch = geometryResidual(curvature);
-    geometryConverged = geometryConverged || ...
-        (all(isfinite(finalMismatch)) && norm(finalMismatch, inf) <= geometryTolerance);
+    freeIndices = lastLoaded+1:count;
+    stressHistory(freeIndices,:) = repmat(residualStress',numel(freeIndices),1);
+    alphaHistory(freeIndices,:) = repmat(finalAlpha',numel(freeIndices),1);
+    plasticHistory(freeIndices,:) = repmat(finalPlastic',numel(freeIndices),1);
+    axialHistory = zeros(count,1);
+    axialHistory(freeIndices) = axialStrain;
+    momentHistory = p.W*trapz(z,stressHistory.*z',2);
+    rmsStress = sqrt(trapz(z,residualStress.^2)/p.t);
+    maxStress = max(abs([p.Initial_Sigma;stressHistory(:);residualStress]));
+    finite = all(isfinite([geometry.X;geometry.Y;geometry.Kappa;stressHistory(:); ...
+        residualStress;finalAlpha;finalPlastic;finalKappa;rmsStress]));
+    converged = initialConverged && contactConverged && unloadConverged && finite;
+    stressFeasible = maxStress <= p.Rm+1e-8*max(1,p.Rm);
+    reasons = {};
+    if ~initialConverged, reasons{end+1} = 'Rilascio dello stato iniziale non convergente'; end
+    if ~contactConverged, reasons{end+1} = 'Contatto unilaterale/coda libera non convergente'; end
+    if ~unloadConverged, reasons{end+1} = 'Scarico finale non convergente'; end
+    if ~finite, reasons{end+1} = 'Risultati non finiti'; end
+    if ~stressFeasible, reasons{end+1} = 'Tensione massima superiore a Rm'; end
 
-    %% Profili continui per gli stessi grafici del software originale.
-    emptySpan = struct('L', [], 's', [], 'x_global', [], 'Moment', [], ...
-        'Curvature', [], 'Slope', [], 'Deflection', []);
-    segments = repmat(emptySpan, spanCount, 1);
-    historyCount = spanCount*(samplesPerSpan-1) + 1;
-    xHistory = zeros(historyCount, 1);
-    kHistory = zeros(historyCount, 1);
-    spanHistoryIndices = cell(spanCount, 1);
-    startSlope = 0;
-    startDeflection = 0;
-    for h = 1:spanCount
-        spanLength = nodeX(h+1)-nodeX(h);
-        s = linspace(0, spanLength, samplesPerSpan)';
-        curvatureGradient = (curvature(h+1)-curvature(h))/spanLength;
-        spanCurvature = curvature(h) + curvatureGradient*s;
-        slope = startSlope + curvature(h)*s + curvatureGradient*s.^2/2;
-        deflection = startDeflection + startSlope*s + curvature(h)*s.^2/2 + curvatureGradient*s.^3/6;
-        startSlope = slope(end);
-        startDeflection = deflection(end);
-        indices = (h-1)*(samplesPerSpan-1)+(1:samplesPerSpan);
-        spanHistoryIndices{h} = indices;
-        xHistory(indices) = nodeX(h)+s;
-        kHistory(indices) = spanCurvature;
-        segments(h) = struct('L', spanLength, 's', s, 'x_global', nodeX(h)+s, ...
-            'Moment', zeros(samplesPerSpan, 1), 'Curvature', spanCurvature, ...
-            'Slope', slope, 'Deflection', deflection);
-    end
-
-    %% Materiale: incremento di curvatura = storia di deformazione.
-    z = linspace(-p.t/2, p.t/2, layerCount)';
-    stressHistory = zeros(historyCount, layerCount);
-    alphaHistory = zeros(historyCount, layerCount);
-    plasticHistory = zeros(historyCount, layerCount);
-    yieldHistory = false(historyCount, layerCount);
-    sigma = p.Initial_Sigma;
-    alpha = p.Initial_Alpha;
-    plasticStrain = p.Initial_Eps_Pl;
-    previousCurvature = p.Initial_Kappa;
-    % Le tratte esterne ai contatti non vanno caricate verso una tavola
-    % virtuale. Con tutti i rulli impegnati si conserva il modello originale.
-    lastLoadedIndex = historyCount;
-    if firstContact > 1
-        firstLoadedIndex = firstContact*(samplesPerSpan-1)+1;
-        kHistory(1:firstLoadedIndex-1) = p.Initial_Kappa;
-    end
-    if lastContact < p.N
-        lastLoadedIndex = lastContact*(samplesPerSpan-1)+1;
-    end
-    for h = 1:lastLoadedIndex
-        deltaStrain = -z*(kHistory(h)-previousCurvature);
-        [sigma, alpha, plasticStrain, yielded] = ...
-            linearMaterialStep(deltaStrain, sigma, alpha, plasticStrain, p);
-        stressHistory(h, :) = sigma';
-        alphaHistory(h, :) = alpha';
-        plasticHistory(h, :) = plasticStrain';
-        yieldHistory(h, :) = yielded';
-        previousCurvature = kHistory(h);
-    end
-    %% Scarico libero della sezione in uscita.
-    [residualStress, finalAlpha, finalPlastic, deltaKappa, axialStrain, ...
-        unloadConverged, unloadResidual, unloadIterations] = ...
-        unloadSection(sigma, alpha, plasticStrain, z, p);
-    %% Risultati: RMS integrato nello spessore e curvatura firmata.
-    finalCurvature = kHistory(lastLoadedIndex)+deltaKappa;
-    if lastLoadedIndex < historyCount
-        freeIndices = lastLoadedIndex+1:historyCount;
-        kHistory(freeIndices) = finalCurvature;
-        stressHistory(freeIndices, :) = repmat(residualStress', numel(freeIndices), 1);
-        alphaHistory(freeIndices, :) = repmat(finalAlpha', numel(freeIndices), 1);
-        plasticHistory(freeIndices, :) = repmat(finalPlastic', numel(freeIndices), 1);
-    end
-    % Raccordi liberi ancorati a quota e tangente del contatto. Una variazione
-    % di curvatura al rilascio rappresenta lo scarico locale idealizzato.
-    if firstContact > 1
-        anchor = segments(firstContact+1);
-        segments = freeTail(segments, 1:firstContact, anchor.x_global(1), ...
-            anchor.Deflection(1), anchor.Slope(1), p.Initial_Kappa);
-    end
-    if lastContact < p.N
-        anchor = segments(lastContact);
-        segments = freeTail(segments, lastContact+1:spanCount, anchor.x_global(end), ...
-            anchor.Deflection(end), anchor.Slope(end), finalCurvature);
-    end
-    geometricLength = 0;
-    momentHistory = p.W*trapz(z, stressHistory.*z', 2);
-    for h = 1:spanCount
-        segments(h).Moment = momentHistory(spanHistoryIndices{h});
-        geometricLength = geometricLength + trapz(segments(h).s, sqrt(1+segments(h).Slope.^2));
-    end
-    residualRms = sqrt(trapz(z, residualStress.^2)/p.t);
-    maxStress = max([abs(stressHistory(:)); abs(residualStress)]);
-    finiteResult = all(isfinite([xHistory; machineY; kHistory; stressHistory(:); ...
-        momentHistory; residualStress; finalAlpha; finalPlastic; ...
-        geometricLength; finalCurvature; residualRms; maxStress]));
-    converged = geometryConverged && unloadConverged && finiteResult;
-    stressFeasible = maxStress <= p.Rm + 1e-8*max(1, p.Rm);
-    failureReasons = {};
-    if ~geometryConverged, failureReasons{end+1} = 'Geometria non convergente'; end
-    if ~unloadConverged, failureReasons{end+1} = 'Scarico finale non convergente'; end
-    if ~finiteResult, failureReasons{end+1} = 'Risultati non finiti'; end
-    if ~stressFeasible, failureReasons{end+1} = 'Tensione massima superiore a Rm'; end
-
-    Metrics.Curvature_Distribution = curvature;
-    Metrics.Curvature = finalCurvature;
-    Metrics.Residual_Stress_RMS = residualRms;
-    Metrics.Residual_Stress_Surface = residualRms; % alias legacy: e' RMS, non tensione superficiale
+    Metrics.Curvature_Distribution = interp1(geometry.X,geometry.Kappa,geometry.Span_X);
+    Metrics.Curvature = finalKappa;
+    Metrics.Residual_Stress_RMS = rmsStress;
+    Metrics.Residual_Stress_Surface = rmsStress; % compatibilita': e' RMS
     Metrics.Max_Stress = maxStress;
     Metrics.Max_Total_Stress = maxStress;
     Metrics.Converged = converged;
     Metrics.Feasible = converged && stressFeasible;
-    Metrics.Finite = finiteResult;
+    Metrics.Finite = finite;
     Metrics.Stress_Feasible = stressFeasible;
-    Metrics.FailureReason = strjoin(failureReasons, '; ');
-    Metrics.Geometry_Converged = geometryConverged;
-    Metrics.Geometry_Residual = norm(finalMismatch, inf);
+    Metrics.FailureReason = strjoin(reasons,'; ');
+    Metrics.Geometry_Converged = contactConverged;
+    Metrics.Geometry_Residual = max([geometry.Residual;max(-geometry.Minimum_Clearance,0)]);
     Metrics.Geometry_Iterations = geometryIterations;
+    Metrics.Contact_Iterations = contactIteration;
     Metrics.Unload_Converged = unloadConverged;
-    Metrics.Unload_Residual = unloadResidual; % MPa, risultanti normalizzate
+    Metrics.Unload_Residual = unloadResidual;
     Metrics.Unload_Iterations = unloadIterations;
-    Metrics.No_Contact = false;
-    Metrics.Contact_Model = 'Prescribed engagement; unilateral reactions not solved';
-    Metrics.Free_Path_Verified = false;
-    Metrics.Contact_Feasible = true; % nessuna verifica unilaterale nel ramo caricato
-    Metrics.ContactMessage = 'Contatti prescritti dall''intermesh; reazioni unilaterali non calcolate.';
-    Metrics.Residual_Axial_Force = p.W*trapz(z, residualStress); % N
-    Metrics.Residual_Bending_Moment = p.W*trapz(z, residualStress.*z); % N*mm
+    Metrics.No_Contact = ~any(geometry.Active);
+    Metrics.Contact_Model = 'Unilateral elastic geometry with sequential plastic history';
+    Metrics.Free_Path_Verified = Metrics.No_Contact && contactConverged;
+    Metrics.Contact_Feasible = contactConverged;
+    if Metrics.No_Contact
+        Metrics.ContactMessage = 'Traiettoria libera verificata; nessun contatto richiesto.';
+    else
+        Metrics.ContactMessage = 'Contatti geometrici unilaterali; reazioni del modello elastico.';
+    end
+    Metrics.Residual_Axial_Force = p.W*trapz(z,residualStress);
+    Metrics.Residual_Bending_Moment = p.W*trapz(z,residualStress.*z);
+    Metrics.Initial_Release_Converged = initialConverged;
+    Metrics.Initial_Release_Residual = initialResidual;
+    Metrics.Initial_Release_Iterations = initialIterations;
+    if nargout < 2, return; end
 
-    % L'ottimizzazione richiede solo Metrics: evita gli scarichi virtuali
-    % dei singoli rulli e la costruzione di Data quando non sono richiesti.
-    if nargout < 2
-        return;
+    spanCount = numel(geometry.Span_X)-1;
+    emptySpan = struct('L',[],'s',[],'x_global',[],'Moment',[], ...
+        'Curvature',[],'Slope',[],'Deflection',[]);
+    segments = repmat(emptySpan,spanCount,1);
+    for h = 1:spanCount
+        mask = geometry.X>=geometry.Span_X(h) & geometry.X<=geometry.Span_X(h+1);
+        segments(h) = struct('L',diff(geometry.Span_X(h:h+1)), ...
+            's',geometry.X(mask)-geometry.Span_X(h),'x_global',geometry.X(mask), ...
+            'Moment',momentHistory(mask),'Curvature',geometry.Kappa(mask), ...
+            'Slope',geometry.Slope(mask),'Deflection',geometry.Y(mask));
     end
-    rollResiduals = zeros(layerCount, p.N);
-    yieldRolls = false(layerCount, p.N);
-    rollUnloadConverged = false(1, p.N);
-    for h = 1:p.N
-        [~, exitIndex] = min(abs(xHistory-(machineX(h)+p.P/2)));
-        [rollResiduals(:, h), ~, ~, ~, ~, rollUnloadConverged(h)] = unloadSection( ...
-            stressHistory(exitIndex, :)', alphaHistory(exitIndex, :)', ...
-            plasticHistory(exitIndex, :)', z, p);
-        [~, centerIndex] = min(abs(xHistory-machineX(h)));
-        yieldRolls(:, h) = yieldHistory(centerIndex, :)';
+    rollResiduals = zeros(51,p.N); yieldRolls = false(51,p.N);
+    rollUnloadConverged = false(1,p.N);
+    for roll = 1:p.N
+        position = geometry.Machine_X(roll);
+        if geometry.Active(roll), position = geometry.Contact_X(roll); end
+        [~,index] = min(abs(geometry.X-position));
+        [rollResiduals(:,roll),~,~,~,~,rollUnloadConverged(roll)] = unloadSection( ...
+            stressHistory(index,:)',alphaHistory(index,:)',plasticHistory(index,:)',z,p);
+        yieldRolls(:,roll) = yieldHistory(index,:)';
     end
-    Data.Machine = struct('Xc', machineX, 'Yc', machineY, 'R', p.R, ...
-        'Y_targets', targetY, 'Active', active(2:end-1));
-    Data.Machine.Contact_Model = Metrics.Contact_Model;
-    Data.x = xHistory;
-    Data.Kappa = kHistory;
-    Data.Kappa_Geo = kHistory; % compatibilita' con il diagramma tensione-deformazione
+    Data.Machine = struct('Xc',geometry.Machine_X,'Yc',geometry.Machine_Y,'R',p.R, ...
+        'Y_targets',zeros(p.N+2,1),'Active',geometry.Active, ...
+        'Contact_X',geometry.Contact_X,'Contact_Y',geometry.Contact_Y, ...
+        'Contact_Slope',geometry.Contact_Slope,'Reaction',geometry.Reaction, ...
+        'Reaction_Moment',geometry.Reaction_Moment,'Minimum_Clearance',geometry.Minimum_Clearance, ...
+        'Contact_Model',Metrics.Contact_Model);
+    Data.x = geometry.X;
+    Data.Kappa = geometry.Kappa;
+    Data.Kappa_Geo = geometry.Kappa;
     Data.Sigma_Res = residualStress;
     Data.z = z;
     Data.Stress_History = stressHistory;
@@ -268,254 +156,44 @@ function [Metrics, Data] = Leveler_Kernel(p)
     Data.Yield_Rolls = yieldRolls;
     Data.Roll_Unload_Converged = rollUnloadConverged;
     Data.Segments = segments;
-    Data.Plastic_Profile = 100*sum(yieldHistory, 2)/layerCount;
+    Data.Plastic_Profile = 100*sum(yieldHistory,2)/51;
     Data.Alpha_Final = finalAlpha;
     Data.Eps_Pl_Final = finalPlastic;
-    % Lo scarico puo' cambiare anche la deformazione della fibra media.
-    % Serve nel diagramma sigma-epsilon dei tratti liberi dopo il contatto.
-    Data.Axial_Strain_History = zeros(historyCount,1);
-    if lastLoadedIndex < historyCount
-        Data.Axial_Strain_History(lastLoadedIndex+1:end) = axialStrain;
-    end
-    Data.Geometric_Elongation_Pct = 100*(geometricLength/(nodeX(end)-nodeX(1))-1);
+    Data.Axial_Strain_History = axialHistory;
+    arcLength = trapz(geometry.X,sqrt(1+geometry.Slope.^2));
+    Data.Geometric_Elongation_Pct = 100*(arcLength/(geometry.X(end)-geometry.X(1))-1);
     Data.Avg_Elongation_Pct = Data.Geometric_Elongation_Pct;
-    Data.Plastic_Strain_Accumulated_Mean = trapz(z, finalPlastic)/p.t;
+    Data.Plastic_Strain_Accumulated_Mean = trapz(z,finalPlastic)/p.t;
     Data.Unload_Axial_Strain = axialStrain;
+    Data.Initial_Release_Axial_Strain = initialAxial;
+    Data.Initial_Release_Delta_Kappa = initialDeltaKappa;
     Data.Max_Total_Stress = maxStress;
-    Data.Initial_Kappa = p.Initial_Kappa;
-
-    function [residual, jacobian] = geometryResidual(trialCurvature)
-        % Tutte le equazioni sono scalate in mm.
-        slopes = slopeMatrix*trialCurvature;
-        positions = positionMatrix*trialCurvature;
-        residual = zeros(nodeCount, 1);
-        jacobian = zeros(nodeCount);
-        residual(1) = p.P*slopes(end);
-        jacobian(1, :) = p.P*slopeMatrix(end, :);
-        for node = 2:nodeCount
-            if ~active(node)
-                % Nessun rullo in questa sezione: continuita' della retta
-                % di curvatura tra i due nodi vicini, non kappa = 0.
-                leftLength = nodeX(node)-nodeX(node-1);
-                rightLength = nodeX(node+1)-nodeX(node);
-                weights = [rightLength, leftLength]/(leftLength+rightLength);
-                residual(node) = p.P^2*(trialCurvature(node) - ...
-                    weights*trialCurvature([node-1,node+1]));
-                jacobian(node, [node-1,node,node+1]) = p.P^2*[-weights(1),1,-weights(2)];
-            elseif node == nodeCount
-                residual(node) = positions(node);
-                jacobian(node, :) = positionMatrix(node, :);
-            else
-                roller = node-1;
-                contactSign = 2*double(lowerRoll(roller))-1;
-                contactTarget = machineY(roller) + contactSign*effectiveRadius/sqrt(1+slopes(node)^2);
-                targetSlopeDerivative = -contactSign*effectiveRadius*slopes(node)/(1+slopes(node)^2)^(3/2);
-                residual(node) = positions(node)-contactTarget;
-                jacobian(node, :) = positionMatrix(node, :) - targetSlopeDerivative*slopeMatrix(node, :);
-            end
-        end
-    end
+    Data.Initial_Kappa = initialKappa;
 end
 
-function segments = freeTail(segments, indices, anchorX, anchorY, anchorSlope, kappa)
-% Tratta libera a curvatura costante, raccordata senza cambiare la tangente.
-    for h = indices
-        distance = segments(h).x_global-anchorX;
-        segments(h).Curvature(:) = kappa;
-        segments(h).Slope = anchorSlope+kappa*distance;
-        segments(h).Deflection = anchorY+anchorSlope*distance+kappa*distance.^2/2;
+function [geometry,clear] = releaseTail(geometry,index,kappa,p)
+% La parte prima del contatto resta identica e gia' verificata. Per la nuova
+% parabola libera il minimo della distanza dal centro rullo si trova con
+% una cubica, includendo entrambi gli estremi della coda.
+    x0 = geometry.X(index); y0 = geometry.Y(index); slope = geometry.Slope(index);
+    distance = geometry.X(index+1:end)-x0;
+    geometry.Y(index+1:end) = y0+slope*distance+kappa*distance.^2/2;
+    geometry.Slope(index+1:end) = slope+kappa*distance;
+    geometry.Kappa(index+1:end) = kappa;
+    radius = p.R+p.t/2;
+    tailLength = geometry.X(end)-x0;
+    clearance = geometry.Minimum_Clearance;
+    for roll = 1:p.N
+        offset = y0-geometry.Machine_Y(roll);
+        equation = [kappa^2/2,1.5*kappa*slope,1+slope^2+kappa*offset, ...
+            slope*offset+x0-geometry.Machine_X(roll)];
+        stationary = roots(equation);
+        stationary = real(stationary(abs(imag(stationary))<1e-8));
+        locations = [0;stationary(stationary>0 & stationary<tailLength);tailLength];
+        y = y0+slope*locations+kappa*locations.^2/2;
+        minimum = min(hypot(x0+locations-geometry.Machine_X(roll),y-geometry.Machine_Y(roll)))-radius;
+        clearance(roll) = min(clearance(roll),minimum);
     end
-end
-
-function [metrics, data] = disengagedPass(p, machineX, machineY, nodeX, targetY, radius, samplesPerSpan)
-% Nessun carico applicato. Lo stato viene solo rilasciato, se non era libero.
-% La verifica di passaggio cerca quota e inclinazione, non altera il coilset.
-    z = linspace(-p.t/2, p.t/2, 51)';
-    [sigma, alpha, plastic, deltaKappa, axialStrain, unloadConverged, ...
-        unloadResidual, unloadIterations] = unloadSection(p.Initial_Sigma, ...
-        p.Initial_Alpha, p.Initial_Eps_Pl, z, p);
-    kappa = p.Initial_Kappa+deltaKappa;
-    lowerRoll = mod((1:p.N)', 2) == 1;
-    [height, slope, pathVerified, searchCompleted, penetration, searchIterations] = ...
-        fitFreePath(kappa, machineX, machineY, radius, lowerRoll);
-    referenceX = mean(machineX);
-    spanCount = numel(nodeX)-1;
-    historyCount = spanCount*(samplesPerSpan-1)+1;
-    emptySpan = struct('L', [], 's', [], 'x_global', [], 'Moment', [], ...
-        'Curvature', [], 'Slope', [], 'Deflection', []);
-    segments = repmat(emptySpan, spanCount, 1);
-    x = zeros(historyCount, 1);
-    geometricLength = 0;
-    residualMoment = p.W*trapz(z, sigma.*z);
-    for h = 1:spanCount
-        spanLength = nodeX(h+1)-nodeX(h);
-        s = linspace(0, spanLength, samplesPerSpan)';
-        globalX = nodeX(h)+s;
-        distance = globalX-referenceX;
-        indices = (h-1)*(samplesPerSpan-1)+(1:samplesPerSpan);
-        x(indices) = globalX;
-        localSlope = slope+kappa*distance;
-        segments(h) = struct('L', spanLength, 's', s, 'x_global', globalX, ...
-            'Moment', repmat(residualMoment, samplesPerSpan, 1), ...
-            'Curvature', repmat(kappa, samplesPerSpan, 1), 'Slope', localSlope, ...
-            'Deflection', height+slope*distance+kappa*distance.^2/2);
-        geometricLength = geometricLength+trapz(s, sqrt(1+localSlope.^2));
-    end
-    rmsStress = sqrt(trapz(z, sigma.^2)/p.t);
-    maxStress = max(abs([p.Initial_Sigma; sigma]));
-    finite = all(isfinite([sigma; alpha; plastic; kappa; rmsStress; height; slope]));
-    stressFeasible = maxStress <= p.Rm+1e-8*max(1,p.Rm);
-    converged = unloadConverged && searchCompleted && finite;
-    failureReasons = {};
-    if ~unloadConverged, failureReasons{end+1} = 'Scarico finale non convergente'; end
-    if ~searchCompleted, failureReasons{end+1} = 'Verifica traiettoria libera non convergente'; end
-    if ~finite, failureReasons{end+1} = 'Risultati non finiti'; end
-    if ~stressFeasible, failureReasons{end+1} = 'Tensione massima superiore a Rm'; end
-    if ~pathVerified
-        failureReasons{end+1} = ['La traiettoria libera interseca i rulli: ' ...
-            'il passaggio richiede contatto e non e'' simulabile come disimpegnato'];
-        contactMessage = failureReasons{end};
-    else
-        contactMessage = 'Traiettoria libera verificata fra i rulli; nessuna deformazione imposta.';
-    end
-    metrics = struct();
-    metrics.Curvature_Distribution = repmat(kappa, p.N+2, 1);
-    metrics.Curvature = kappa;
-    metrics.Residual_Stress_RMS = rmsStress;
-    metrics.Residual_Stress_Surface = rmsStress;
-    metrics.Max_Stress = maxStress;
-    metrics.Max_Total_Stress = maxStress;
-    metrics.Converged = converged;
-    metrics.Feasible = converged && stressFeasible && pathVerified;
-    metrics.Finite = finite;
-    metrics.Stress_Feasible = stressFeasible;
-    metrics.FailureReason = strjoin(failureReasons, '; ');
-    metrics.Geometry_Converged = searchCompleted;
-    metrics.Geometry_Residual = penetration;
-    metrics.Geometry_Iterations = searchIterations;
-    metrics.Unload_Converged = unloadConverged;
-    metrics.Unload_Residual = unloadResidual;
-    metrics.Unload_Iterations = unloadIterations;
-    metrics.No_Contact = true; % nessun contatto applicato; controllare Contact_Feasible
-    metrics.Contact_Model = 'Free path with circular roller clearance';
-    metrics.Free_Path_Verified = pathVerified;
-    metrics.Contact_Feasible = pathVerified;
-    metrics.ContactMessage = contactMessage;
-    metrics.Residual_Axial_Force = p.W*trapz(z,sigma);
-    metrics.Residual_Bending_Moment = residualMoment;
-    data.Machine = struct('Xc',machineX,'Yc',machineY,'R',p.R, ...
-        'Y_targets',targetY,'Active',false(p.N,1),'Contact_Model',metrics.Contact_Model);
-    data.x = x;
-    data.Kappa = repmat(kappa,historyCount,1);
-    data.Kappa_Geo = data.Kappa;
-    data.Sigma_Res = sigma;
-    data.z = z;
-    data.Stress_History = repmat(sigma',historyCount,1);
-    data.Roll_Residuals = repmat(sigma,1,p.N);
-    data.Yield_Rolls = false(51,p.N);
-    data.Roll_Unload_Converged = repmat(unloadConverged,1,p.N);
-    data.Segments = segments;
-    data.Plastic_Profile = zeros(historyCount,1);
-    data.Alpha_Final = alpha;
-    data.Eps_Pl_Final = plastic;
-    data.Axial_Strain_History = repmat(axialStrain,historyCount,1);
-    data.Geometric_Elongation_Pct = 100*(geometricLength/(nodeX(end)-nodeX(1))-1);
-    data.Avg_Elongation_Pct = data.Geometric_Elongation_Pct;
-    data.Plastic_Strain_Accumulated_Mean = trapz(z,plastic)/p.t;
-    data.Unload_Axial_Strain = axialStrain;
-    data.Max_Total_Stress = maxStress;
-    data.Initial_Kappa = p.Initial_Kappa;
-end
-
-function [height, slope, verified, completed, penetration, iterations] = ...
-    fitFreePath(kappa, machineX, machineY, radius, lowerRoll)
-% Cerca y = height+slope*u+kappa*u^2/2, u centrata sulla macchina.
-% Per ogni ascissa: y sopra l'arco inferiore o sotto l'arco superiore.
-% Questi sono vincoli lineari in height e slope. Ogni coppia inferiore/
-% superiore limita slope; per slope ammissibile resta un intervallo di quote.
-% Si aggiungono vincoli nei punti di interferenza fino alla verifica esatta
-% della distanza curva/cerchio (estremi e radici della derivata cubica).
-% Nessun Optimization Toolbox. Una ricerca non conclusa resta non ammissibile.
-    centers = machineX-mean(machineX);
-    lowerX = []; lowerY = []; upperX = []; upperY = [];
-    offsets = radius*[-0.95,-0.6,0,0.6,0.95]';
-    for roll = 1:numel(centers)
-        locations = centers(roll)+offsets;
-        arc = sqrt(max(0,radius^2-offsets.^2));
-        if lowerRoll(roll)
-            lowerX = [lowerX; locations]; %#ok<AGROW>
-            lowerY = [lowerY; machineY(roll)+arc-kappa*locations.^2/2]; %#ok<AGROW>
-        else
-            upperX = [upperX; locations]; %#ok<AGROW>
-            upperY = [upperY; machineY(roll)-arc-kappa*locations.^2/2]; %#ok<AGROW>
-        end
-    end
-    height = (min(upperY)+max(lowerY))/2;
-    slope = 0;
-    verified = false;
-    completed = false;
-    penetration = 0;
-    tolerance = 1e-6; % mm, minima distanza ammessa al cerchio del centro lamiera
-    for iterations = 1:25
-        deltaX = upperX'-lowerX;
-        deltaY = upperY'-lowerY;
-        coincident = abs(deltaX) < 1e-10;
-        if any(deltaY(coincident) < -tolerance)
-            completed = true;
-            penetration = max(-deltaY(coincident),[],'all');
-            return;
-        end
-        positive = deltaX > 1e-10;
-        negative = deltaX < -1e-10;
-        maximumSlope = min(deltaY(positive)./deltaX(positive),[],'all');
-        minimumSlope = max(deltaY(negative)./deltaX(negative),[],'all');
-        if isempty(maximumSlope), maximumSlope = inf; end
-        if isempty(minimumSlope), minimumSlope = -inf; end
-        if minimumSlope > maximumSlope+1e-12
-            completed = true;
-            penetration = max(max(lowerY-slope*lowerX)-min(upperY-slope*upperX),0);
-            return;
-        end
-        slope = min(max(0,minimumSlope),maximumSlope);
-        height = (max(lowerY-slope*lowerX)+min(upperY-slope*upperX))/2;
-        penetration = 0;
-        added = false;
-        for roll = 1:numel(centers)
-            [distance, location] = minimumRollDistance(height,slope,kappa, ...
-                centers(roll),machineY(roll),radius);
-            penetration = max(penetration,radius-distance);
-            if distance < radius-tolerance
-                arc = sqrt(max(0,radius^2-(location-centers(roll))^2));
-                if lowerRoll(roll)
-                    lowerX(end+1,1) = location; %#ok<AGROW>
-                    lowerY(end+1,1) = machineY(roll)+arc-kappa*location^2/2; %#ok<AGROW>
-                else
-                    upperX(end+1,1) = location; %#ok<AGROW>
-                    upperY(end+1,1) = machineY(roll)-arc-kappa*location^2/2; %#ok<AGROW>
-                end
-                added = true;
-            end
-        end
-        if ~added
-            verified = true;
-            completed = true;
-            return;
-        end
-    end
-end
-
-function [distance, location] = minimumRollDistance(height,slope,kappa,centerX,centerY,radius)
-% Minimo esatto della distanza di una parabola dal centro di un rullo.
-% All'esterno [xc-R,xc+R] la distanza orizzontale gia' esclude interferenze.
-    offset = height-centerY;
-    coefficients = [kappa^2/2, 1.5*kappa*slope, ...
-        1+slope^2+kappa*offset, slope*offset-centerX];
-    stationary = roots(coefficients);
-    stationary = real(stationary(abs(imag(stationary)) < 1e-9));
-    stationary = stationary(stationary >= centerX-radius & stationary <= centerX+radius);
-    candidates = [centerX-radius; stationary; centerX+radius];
-    y = height+slope*candidates+kappa*candidates.^2/2;
-    distances = hypot(candidates-centerX,y-centerY);
-    [distance, index] = min(distances);
-    location = candidates(index);
+    geometry.Minimum_Clearance = clearance;
+    clear = all(clearance>=-3e-6);
 end

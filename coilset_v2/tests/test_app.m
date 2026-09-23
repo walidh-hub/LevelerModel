@@ -22,11 +22,41 @@ explorer = app.ParetoWindow;
 verifyTrue(testCase,isgraphics(explorer.UIFigure));
 explorer.selectPoint(result.ParetoIndices(1));
 verifyEqual(testCase,explorer.SelectedIndex,result.ParetoIndices(1));
+verifyEqual(testCase,[app.Edit_I_in.Value app.Edit_I_out.Value], ...
+    result.Points(explorer.SelectedIndex,:));
+% Selezioni successive nel Pareto e nelle mappe condividono un solo campione.
+indices = find(result.Feasible);
+explorer.selectPoint(indices(end));
+verifyEqual(testCase,[app.CurrentDetailData.p.I_in app.CurrentDetailData.p.I_out], ...
+    result.Points(indices(end),:));
+markers = findall(explorer.Axes,'Tag','ParetoSelection');
+verifyNumElements(testCase,markers,1);
+for ax = [app.Ax_StressMap app.Ax_CurvMap]
+    marker = findall(ax,'Tag','OptimizationSelection');
+    verifyNumElements(testCase,marker,1);
+    verifyEqual(testCase,[marker.XData marker.YData],result.Points(indices(end),:));
+end
+app.selectIntermesh(result.Points(indices(1),1),result.Points(indices(1),2));
+verifyEqual(testCase,explorer.SelectedIndex,indices(1));
+app.openPareto(); explorer = app.ParetoWindow;
+verifyEqual(testCase,explorer.SelectedIndex,indices(1));
+verifyEqual(testCase,[app.Edit_I_in.Value app.Edit_I_out.Value],result.Points(indices(1),:));
+% Scrivere nuovi input senza simulare non deve cambiare il risultato scelto.
+app.Edit_I_in.Value = result.Points(indices(end),1);
+app.Edit_I_out.Value = result.Points(indices(end),2);
+app.openPareto(); explorer = app.ParetoWindow;
+verifyEqual(testCase,explorer.SelectedIndex,indices(1));
+app.selectIntermesh(0.1234567,0.07654321); % Calcolo manuale fuori dal campione.
+verifyEmpty(testCase,explorer.SelectedIndex);
+verifyEmpty(testCase,findall(explorer.Axes,'Tag','ParetoSelection'));
+explorer.selectPoint(indices(end));
+verifyEqual(testCase,[app.Edit_I_in.Value app.Edit_I_out.Value],result.Points(indices(end),:));
 explorer.LimitStress.Value = true;
 explorer.MaxStress.Value = 0;
 explorer.updateLimits();
 if result.Objectives(explorer.SelectedIndex,1)>0
-    verifyEqual(testCase,explorer.ApplyButton.Enable,matlab.lang.OnOffSwitchState.off);
+    % Anche un punto oltrelimite resta ispezionabile nelle due finestre.
+    verifyEqual(testCase,explorer.ApplyButton.Enable,matlab.lang.OnOffSwitchState.on);
 end
 explorer.LimitStress.Value = false;
 explorer.updateLimits();
@@ -151,7 +181,7 @@ verifyLessThan(testCase,released.Defects.K0_Geo,current.Defects.K0_Geo);
 clear cleanup;
 end
 
-function testImpossibleFreePathIsExcludedFromOptimization(testCase)
+function testCurvedSheetWithNegativeIntermeshFindsRollContacts(testCase)
 app = LevelerApp('off'); cleanup = onCleanup(@() delete(app));
 sheet = normalizeSheet();
 sheet.State.Sigma_Res = initialStressProfile(sheet.Geo.t,[-100 0 0]);
@@ -161,15 +191,14 @@ app.Edit_MinX.Value = -6; app.Edit_MaxX.Value = -2;
 app.Edit_MinY.Value = -2; app.Edit_MaxY.Value = -1;
 result = app.runOptimization(struct('GridSize',2,'RefinementRounds',0, ...
     'MaxEvaluations',4,'ProgressFcn',@(~) true));
-verifyFalse(testCase,any(result.Feasible));
-verifyEmpty(testCase,result.ParetoIndices);
-verifyTrue(testCase,all(strcmp(result.Status,'contact_infeasible')));
-% Ispezionabile come stato non trattato, ma non esportabile come uscita valida.
+verifyTrue(testCase,all(result.Feasible));
+verifyNotEmpty(testCase,result.ParetoIndices);
+% Il coilset urta i rulli anche con intermesh negativo: va trattato.
 app.selectIntermesh(-6,-2);
-verifyFalse(testCase,app.CurrentDetailData.Metrics.Feasible);
-verifyTrue(testCase,contains(app.Lbl_Result.Text,'Excluded'));
-verifyError(testCase,@() app.exportExitSheet([tempname '.sheet']), ...
-    'Leveler:InfeasibleExitState');
+verifyTrue(testCase,app.CurrentDetailData.Metrics.Feasible);
+verifyFalse(testCase,app.CurrentDetailData.Metrics.No_Contact);
+verifyTrue(testCase,any(app.CurrentDetailData.Machine.Active));
+verifyFalse(testCase,contains(app.Lbl_Result.Text,'Excluded'));
 clear cleanup;
 end
 
@@ -180,13 +209,15 @@ filename = [tempname '.mat']; deleteFile = onCleanup(@() delete(filename));
 app.saveSession(filename);
 loaded = load(filename,'-mat');
 Session = loaded.Session;
-Session.Version = 2;
-Session.Results = struct('UnusableOldResult',true);
-save(filename,'Session','-mat');
-app.loadSession(filename);
-verifyEmpty(testCase,app.GridResults);
-verifyEmpty(testCase,app.CurrentDetailData);
-verifyTrue(testCase,contains(app.Lbl_Result.Text,'previous roller model'));
+for previousVersion = [2 3]
+    Session.Version = previousVersion;
+    Session.Results = struct('UnusableOldResult',true);
+    save(filename,'Session','-mat');
+    app.loadSession(filename);
+    verifyEmpty(testCase,app.GridResults);
+    verifyEmpty(testCase,app.CurrentDetailData);
+    verifyTrue(testCase,contains(app.Lbl_Result.Text,'previous roller model'));
+end
 clear deleteFile cleanup;
 end
 
