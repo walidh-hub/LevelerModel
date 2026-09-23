@@ -43,6 +43,12 @@ verifyEqual(testCase,app2.GridResults.Objectives,result.Objectives);
 verifyEqual(testCase,app2.CurrentSheetData,sheet);
 verifyEqual(testCase,app2.Btn_Run.Enable,matlab.lang.OnOffSwitchState.on);
 verifyEqual(testCase,app2.Edit_I_in.Value,app.Edit_I_in.Value);
+% Anche il riferimento della storia costitutiva deve corrispondere alla lamiera.
+loaded = load(filename,'-mat'); Session = loaded.Session;
+Session.Results.Base.Initial_Kappa = sheet.Defects.K0_Geo+0.001;
+save(filename,'Session','-mat');
+verifyError(testCase,@() app2.loadSession(filename),'Leveler:SessionMismatch');
+verifyEqual(testCase,app2.GridResults.Objectives,result.Objectives);
 % Cambiare macchina deve eliminare risultati e finestra Pareto obsoleti.
 app.Edit_P.Value = 100;
 app.Edit_P.ValueChangedFcn(app.Edit_P,[]);
@@ -106,5 +112,98 @@ verifyEmpty(testCase,app.CurrentDetailData);
 verifyEmpty(testCase,app.GridResults);
 verifyEqual(testCase,app.Edit_I_in.Value,2);
 verifyEqual(testCase,app.Edit_I_out.Value,0.2);
+clear deleteFile cleanup;
+end
+
+function testOpenRollOptimizationKeepsInitialResiduals(testCase)
+app = LevelerApp('off'); cleanup = onCleanup(@() delete(app));
+sheet = normalizeSheet();
+sheet.Defects.K0_Geo = 0; % Traiettoria piana certamente contenuta nel varco.
+sheet.Initial.ProfileType = 'legendre';
+sheet.Initial.Coefficients = [-100 0 0];
+sheet.State.Sigma_Res = initialStressProfile(sheet.Geo.t,[-100 0 0]);
+sheet = normalizeSheet(sheet);
+app.setSheet(sheet);
+app.Edit_MinX.Value = -6; app.Edit_MaxX.Value = -2;
+app.Edit_MinY.Value = -2; app.Edit_MaxY.Value = -1;
+result = app.runOptimization(struct('GridSize',2,'RefinementRounds',0, ...
+    'MaxEvaluations',4,'ProgressFcn',@(~) true));
+initial = diagnoseInitialStress(sheet.State.Sigma_Res,sheet.Geo.t);
+verifyTrue(testCase,all(result.Feasible));
+verifyEqual(testCase,result.Objectives(:,1),repmat(initial.RMS,4,1),'AbsTol',1e-8);
+verifyEqual(testCase,result.Objectives(:,2),zeros(4,1),'AbsTol',1e-10);
+verifyEqual(testCase,app.CurrentSheetData,sheet);
+verifyTrue(testCase,contains(app.Lbl_Result.Text,'RMS'));
+clear cleanup;
+end
+
+function testLegacyStateRequiresExplicitRelease(testCase)
+app = LevelerApp('off'); cleanup = onCleanup(@() delete(app));
+current = normalizeSheet(); app.setSheet(current);
+legacy = rmfield(current,{'SchemaVersion','Initial'});
+legacy.Defects.Sig_Long = -100;
+verifyError(testCase,@() app.setSheet(legacy),'Leveler:InitialStateNeedsReview');
+verifyEqual(testCase,app.CurrentSheetData,current);
+released = releaseSheetState(legacy);
+app.setSheet(released);
+verifyEqual(testCase,app.CurrentSheetData.Initial.Reference,'free');
+verifyLessThan(testCase,released.Defects.K0_Geo,current.Defects.K0_Geo);
+clear cleanup;
+end
+
+function testImpossibleFreePathIsExcludedFromOptimization(testCase)
+app = LevelerApp('off'); cleanup = onCleanup(@() delete(app));
+sheet = normalizeSheet();
+sheet.State.Sigma_Res = initialStressProfile(sheet.Geo.t,[-100 0 0]);
+sheet = normalizeSheet(sheet);
+app.setSheet(sheet);
+app.Edit_MinX.Value = -6; app.Edit_MaxX.Value = -2;
+app.Edit_MinY.Value = -2; app.Edit_MaxY.Value = -1;
+result = app.runOptimization(struct('GridSize',2,'RefinementRounds',0, ...
+    'MaxEvaluations',4,'ProgressFcn',@(~) true));
+verifyFalse(testCase,any(result.Feasible));
+verifyEmpty(testCase,result.ParetoIndices);
+verifyTrue(testCase,all(strcmp(result.Status,'contact_infeasible')));
+% Ispezionabile come stato non trattato, ma non esportabile come uscita valida.
+app.selectIntermesh(-6,-2);
+verifyFalse(testCase,app.CurrentDetailData.Metrics.Feasible);
+verifyTrue(testCase,contains(app.Lbl_Result.Text,'Excluded'));
+verifyError(testCase,@() app.exportExitSheet([tempname '.sheet']), ...
+    'Leveler:InfeasibleExitState');
+clear cleanup;
+end
+
+function testPreviousSessionDiscardsObsoleteResults(testCase)
+app = LevelerApp('off'); cleanup = onCleanup(@() delete(app));
+app.setSheet(normalizeSheet()); app.selectIntermesh(0,0);
+filename = [tempname '.mat']; deleteFile = onCleanup(@() delete(filename));
+app.saveSession(filename);
+loaded = load(filename,'-mat');
+Session = loaded.Session;
+Session.Version = 2;
+Session.Results = struct('UnusableOldResult',true);
+save(filename,'Session','-mat');
+app.loadSession(filename);
+verifyEmpty(testCase,app.GridResults);
+verifyEmpty(testCase,app.CurrentDetailData);
+verifyTrue(testCase,contains(app.Lbl_Result.Text,'previous roller model'));
+clear deleteFile cleanup;
+end
+
+function testExportExitStatePreservesPlasticMemory(testCase)
+app = LevelerApp('off'); cleanup = onCleanup(@() delete(app));
+sheet = normalizeSheet(); sheet.Mat.Rm = 5000;
+app.setSheet(sheet); app.selectIntermesh(1.5,0.25);
+filename = [tempname '.sheet']; deleteFile = onCleanup(@() delete(filename));
+exitSheet = app.exportExitSheet(filename);
+loaded = load(filename,'-mat');
+verifyEqual(testCase,loaded.Sheet,exitSheet);
+verifyEqual(testCase,exitSheet.State.Sigma_Res,app.CurrentDetailData.Sigma_Res);
+verifyEqual(testCase,exitSheet.State.Alpha_Final,app.CurrentDetailData.Alpha_Final);
+verifyEqual(testCase,exitSheet.State.Eps_Pl_Final,app.CurrentDetailData.Eps_Pl_Final);
+verifyEqual(testCase,exitSheet.Defects.K0_Geo,app.CurrentDetailData.Curvature);
+verifyEqual(testCase,exitSheet.Initial.Memory,'preserved');
+verifyEqual(testCase,exitSheet.Initial.Source,'simulated');
+verifyGreaterThan(testCase,max(exitSheet.State.Eps_Pl_Final),0);
 clear deleteFile cleanup;
 end

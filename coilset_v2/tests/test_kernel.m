@@ -125,6 +125,128 @@ function testInvalidInputsAreRejected(testCase)
     verifyError(testCase, @() Leveler_Kernel(p), 'Leveler:MissingParameter');
 end
 
+function testDisengagedFreeStatePreservedEvenWhenFlatteningWouldYield(testCase)
+    for initialCurvature = [-0.003,0.003]
+        p = parameters();
+        p.I_in = -120; p.I_out = -120;
+        p.K0 = initialCurvature;
+        z = linspace(-p.t/2,p.t/2,51)';
+        xi = 2*z/p.t;
+        profile = (3*xi.^2-1)/2;
+        profile = profile-trapz(z,profile)/p.t;
+        p.Initial_Sigma = -100*profile/profile(end);
+        p.Initial_Alpha = 20*xi;
+        p.Initial_Eps_Pl = 0.004*ones(51,1);
+        [metrics,data] = Leveler_Kernel(p);
+        verifyTrue(testCase,metrics.Converged);
+        verifyTrue(testCase,metrics.Feasible);
+        verifyTrue(testCase,metrics.No_Contact);
+        verifyTrue(testCase,metrics.Free_Path_Verified);
+        verifyFalse(testCase,any(data.Machine.Active));
+        verifyEqual(testCase,metrics.Curvature,p.K0,'AbsTol',1e-13);
+        verifyEqual(testCase,data.Kappa,repmat(p.K0,numel(data.x),1),'AbsTol',1e-13);
+        verifyEqual(testCase,data.Sigma_Res,p.Initial_Sigma,'AbsTol',1e-9);
+        verifyEqual(testCase,data.Alpha_Final,p.Initial_Alpha,'AbsTol',1e-12);
+        verifyEqual(testCase,data.Eps_Pl_Final,p.Initial_Eps_Pl,'AbsTol',1e-12);
+        verifyEqual(testCase,metrics.Residual_Stress_RMS, ...
+            sqrt(trapz(z,p.Initial_Sigma.^2)/p.t),'AbsTol',1e-10);
+        verifyGreaterThan(testCase,p.E*p.t*abs(p.K0)/2,p.Sy);
+        verifyEqual(testCase,data.Plastic_Profile,zeros(numel(data.x),1));
+        curveX = vertcat(data.Segments.x_global);
+        curveY = vertcat(data.Segments.Deflection);
+        for roll = 1:p.N
+            distances = hypot(curveX-data.Machine.Xc(roll),curveY-data.Machine.Yc(roll));
+            verifyGreaterThanOrEqual(testCase,min(distances),p.R+p.t/2-2e-6);
+        end
+    end
+end
+
+function testNegativeIntermeshDoesNotGuaranteeFreeClearance(testCase)
+    p = parameters();
+    p.I_in = -0.5; p.I_out = -0.5; p.K0 = 0.003;
+    [metrics,data] = Leveler_Kernel(p);
+    verifyTrue(testCase,metrics.Converged); % ricerca conclusa, non geometria ammissibile
+    verifyFalse(testCase,metrics.Feasible);
+    verifyFalse(testCase,metrics.Contact_Feasible);
+    verifyFalse(testCase,metrics.Free_Path_Verified);
+    verifyNotEmpty(testCase,metrics.FailureReason);
+    verifyEqual(testCase,metrics.Curvature,p.K0,'AbsTol',1e-13);
+    verifyEqual(testCase,data.Eps_Pl_Final,zeros(51,1),'AbsTol',1e-12);
+    verifyEqual(testCase,data.Sigma_Res,zeros(51,1),'AbsTol',1e-10);
+end
+
+function testFlatDisengagedPathCanTranslateAwayFromLowerRolls(testCase)
+    p = parameters(); p.I_in = -2; p.I_out = -2;
+    [metrics,data] = Leveler_Kernel(p);
+    verifyTrue(testCase,metrics.Feasible);
+    verifyTrue(testCase,metrics.Contact_Feasible);
+    verifyGreaterThan(testCase,min(vertcat(data.Segments.Deflection)),0);
+    verifyLessThan(testCase,max(vertcat(data.Segments.Deflection)),2);
+end
+
+function testDisengagedLegacyLoadedStateIsStillPhysicallyReleased(testCase)
+    p = parameters(); p.I_in = -120; p.I_out = -120;
+    p.K0 = -2e-4;
+    p.Initial_Sigma = -100*linspace(-1,1,51)';
+    [metrics,data] = Leveler_Kernel(p);
+    verifyTrue(testCase,metrics.Feasible);
+    verifyEqual(testCase,metrics.Curvature,p.K0-200/(p.E*p.t),'AbsTol',1e-12);
+    verifyEqual(testCase,data.Sigma_Res,zeros(51,1),'AbsTol',1e-9);
+end
+
+function testMixedDisengagedTailHasNoForcedFlattening(testCase)
+    p = parameters(); p.I_in = 1.5; p.I_out = -1; p.K0 = -2e-4;
+    [metrics,data] = Leveler_Kernel(p);
+    verifyTrue(testCase,metrics.Converged);
+    lastContact = find(data.Machine.Active,1,'last');
+    freeIndices = data.x > data.Machine.Xc(lastContact);
+    verifyEqual(testCase,data.Kappa(freeIndices), ...
+        repmat(metrics.Curvature,sum(freeIndices),1),'AbsTol',1e-13);
+    verifyEqual(testCase,data.Stress_History(freeIndices,:), ...
+        repmat(data.Sigma_Res',sum(freeIndices),1),'AbsTol',1e-9);
+    for node = find(~data.Machine.Active)'+1
+        verifyEqual(testCase,metrics.Curvature_Distribution(node), ...
+            mean(metrics.Curvature_Distribution([node-1,node+1])),'AbsTol',1e-10);
+    end
+end
+
+function testMixedDisengagedEntryPreservesInitialFreeState(testCase)
+    p = parameters(); p.I_in = -1; p.I_out = 1.5; p.K0 = 0.003;
+    p.Initial_Alpha = 10*linspace(-1,1,51)';
+    p.Initial_Eps_Pl = 0.002*ones(51,1);
+    [metrics,data] = Leveler_Kernel(p);
+    verifyTrue(testCase,metrics.Converged);
+    firstContact = find(data.Machine.Active,1,'first');
+    freeIndices = data.x < data.Machine.Xc(firstContact);
+    verifyEqual(testCase,data.Kappa(freeIndices), ...
+        repmat(p.K0,sum(freeIndices),1),'AbsTol',1e-13);
+    verifyEqual(testCase,data.Stress_History(freeIndices,:),zeros(sum(freeIndices),51),'AbsTol',1e-9);
+    verifyEqual(testCase,data.Plastic_Profile(freeIndices),zeros(sum(freeIndices),1));
+end
+
+function testFreeTailIncludesAxialStrainFromAsymmetricYielding(testCase)
+    p = parameters(); p.I_in = 1.5; p.I_out = -1; p.K0 = -2e-4;
+    z = linspace(-p.t/2,p.t/2,51)';
+    xi = 2*z/p.t;
+    profile = (3*xi.^2-1)/2;
+    profile = profile-trapz(z,profile)/p.t;
+    p.Initial_Sigma = -100*profile/profile(end);
+    [metrics,data] = Leveler_Kernel(p);
+    verifyTrue(testCase,metrics.Converged);
+    lastContact = find(data.Machine.Active,1,'last');
+    loaded = find(data.x <= data.Machine.Xc(lastContact),1,'last');
+    verifyGreaterThan(testCase,abs(data.Unload_Axial_Strain),1e-7);
+    verifyEqual(testCase,data.Axial_Strain_History(1:loaded),zeros(loaded,1));
+    verifyEqual(testCase,data.Axial_Strain_History(loaded+1:end), ...
+        repmat(data.Unload_Axial_Strain,numel(data.x)-loaded,1));
+    % La fibra centrale non subisce deformazione di flessione ed e' elastica:
+    % la sua variazione di sigma rivela direttamente l'incremento assiale.
+    middle = 26;
+    verifyLessThan(testCase,max(abs(data.Stress_History(:,middle))),p.Sy);
+    strainFromStress = (data.Stress_History(end,middle)-data.Stress_History(loaded,middle))/p.E;
+    verifyEqual(testCase,data.Axial_Strain_History(end),strainFromStress,'AbsTol',1e-12);
+end
+
 function p = parameters()
     p = struct('N', 7, 'P', 80, 'R', 30, 'I_in', 0, 'I_out', 0, ...
         't', 2, 'W', 1000, 'E', 210000, 'Sy', 250, 'Rm', 600, ...

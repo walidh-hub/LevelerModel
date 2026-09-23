@@ -1,6 +1,6 @@
 function Sheet = normalizeSheet(inputSheet)
 %NORMALIZESHEET Valida una lamiera coilset e restituisce lo schema canonico.
-%   Sheet = normalizeSheet() crea una lamiera di esempio.
+%   Sheet = normalizeSheet() crea una lamiera libera, priva di stress per ipotesi.
 %   K0_Geo e' in 1/mm; tensioni e moduli sono in MPa; lunghezze in mm.
 %   I profili di stato contengono 51 punti dallo spessore inferiore al superiore.
 %   La memoria plastica caricata non viene ricostruita dai difetti geometrici.
@@ -9,9 +9,16 @@ if nargin == 0
     inputSheet.Mat = struct('E', 210000, 'Sy', 300, 'Rm', 450, ...
         'Model', 'Linear', 'H_iso', 1000, 'H_kin', 2000);
     inputSheet.Geo = struct('t', 6, 'W', 1500);
-    inputSheet.Defects = struct('K0_Geo', -0.2e-3, 'Sig_Long', -100);
+    inputSheet.Defects = struct('K0_Geo', -0.2e-3, 'Sig_Long', 0);
+    inputSheet.Initial = struct('Source', 'assumed');
 end
 requireStruct(inputSheet, 'Sheet');
+if isfield(inputSheet, 'SchemaVersion') && ...
+        (~isnumeric(inputSheet.SchemaVersion) || ~isscalar(inputSheet.SchemaVersion) || ...
+        ~ismember(inputSheet.SchemaVersion, [1 2 3]))
+    error('Coilset:InvalidSheet', 'Versione dello schema lamiera non supportata.');
+end
+Sheet.SchemaVersion = 3;
 for name = {'Mat', 'Geo', 'Defects'}
     requireField(inputSheet, name{1}, 'Sheet');
     requireStruct(inputSheet.(name{1}), ['Sheet.' name{1}]);
@@ -62,13 +69,14 @@ end
 % L_mm e WaveType sono metadati inerti quando H_mm = 0: non vengono esportati.
 Sheet.Defects.K0_Geo = scalarField(defects, 'K0_Geo', '', 'Defects');
 if ~isfield(defects, 'Sig_Long'), defects.Sig_Long = 0; end
-Sheet.Defects.Sig_Long = scalarField(defects, 'Sig_Long', '', 'Defects');
+legacySurfaceStress = scalarField(defects, 'Sig_Long', '', 'Defects');
 
 state = struct();
 if isfield(inputSheet, 'State')
     requireStruct(inputSheet.State, 'State');
     state = inputSheet.State;
 end
+hasStress = isfield(state, 'Sigma_Res');
 Sheet.State.Sigma_Res = stateProfile(state, 'Sigma_Res');
 Sheet.State.Eps_Pl_Final = stateProfile(state, 'Eps_Pl_Final');
 Sheet.State.Alpha_Final = stateProfile(state, 'Alpha_Final');
@@ -76,13 +84,70 @@ if any(Sheet.State.Eps_Pl_Final < 0)
     error('Coilset:InvalidSheet', 'Eps_Pl_Final e'' la deformazione plastica cumulata e deve essere >= 0.');
 end
 
-% I vecchi generatori salvavano Sig_Long ma lasciavano vuoto lo stato.
-% Il ripiego si applica solo a una lamiera senza tensione ne' memoria plastica.
-virginState = all(Sheet.State.Sigma_Res == 0) && ...
-    all(Sheet.State.Eps_Pl_Final == 0) && all(Sheet.State.Alpha_Final == 0);
-if virginState && Sheet.Defects.Sig_Long ~= 0
-    Sheet.State.Sigma_Res = linspace(-1, 1, 51)' * Sheet.Defects.Sig_Long;
+hasMemory = any(Sheet.State.Eps_Pl_Final ~= 0) || any(Sheet.State.Alpha_Final ~= 0);
+isLegacy = ~isfield(inputSheet, 'Initial');
+if isLegacy
+    % Il vecchio generatore salvava vettori nulli anche con Sig_Long attivo.
+    % Conserviamo quella interpretazione SOLO nei file senza schema Initial;
+    % nello schema nuovo un vettore presente, anche nullo, prevale sempre.
+    if all(Sheet.State.Sigma_Res == 0) && ~hasMemory
+        Sheet.State.Sigma_Res = linspace(-1, 1, 51)'*legacySurfaceStress;
+    end
+    initial = struct('Source', 'legacy', 'ProfileType', 'sampled');
+    if hasMemory, initial.Memory = 'preserved'; end
+    legacyDiagnostics = diagnoseInitialStress(Sheet.State.Sigma_Res, Sheet.Geo.t);
+    if ~legacyDiagnostics.IsBalanced, initial.Reference = 'legacy-loaded'; end
+else
+    requireStruct(inputSheet.Initial, 'Initial');
+    initial = inputSheet.Initial;
 end
+Sheet.Initial.ProfileType = textChoice(initial, 'ProfileType', 'zero', ...
+    {'zero','legendre','sampled'});
+if ~isfield(initial, 'Coefficients'), initial.Coefficients = [0 0 0]; end
+coefficients = initial.Coefficients;
+if ~isnumeric(coefficients) || ~isreal(coefficients) || numel(coefficients) ~= 3 || ...
+        ~isvector(coefficients) || any(~isfinite(coefficients(:)))
+    error('Coilset:InvalidSheet', 'Initial.Coefficients deve contenere [A2 A3 A4] in MPa.');
+end
+Sheet.Initial.Coefficients = double(coefficients(:)');
+Sheet.Initial.Source = textChoice(initial, 'Source', 'assumed', ...
+    {'assumed','measured','simulated','legacy'});
+Sheet.Initial.Process = textChoice(initial, 'Process', 'unspecified', ...
+    {'unspecified','hot-rolled','cold-rolled'});
+Sheet.Initial.Memory = textChoice(initial, 'Memory', 'as-received', ...
+    {'as-received','preserved'});
+Sheet.Initial.Reference = textChoice(initial, 'Reference', 'free', ...
+    {'free','legacy-loaded'});
+if ~isfield(initial, 'Notes'), initial.Notes = ''; end
+Sheet.Initial.Notes = textValue(initial.Notes, 'Initial.Notes');
+if hasMemory && strcmp(Sheet.Initial.Memory, 'as-received')
+    error('Coilset:InvalidSheet', ...
+        ['La memoria plastica non e'' nulla. Impostare Initial.Memory=preserved ', ...
+        'oppure azzerarla esplicitamente come nuova ipotesi di materiale ricevuto.']);
+end
+if ~hasStress && ~isLegacy
+    switch Sheet.Initial.ProfileType
+        case 'legendre'
+            Sheet.State.Sigma_Res = initialStressProfile(Sheet.Geo.t, Sheet.Initial.Coefficients);
+        case 'sampled'
+            error('Coilset:InvalidSheet', 'Un profilo sampled richiede State.Sigma_Res.');
+    end
+end
+% Lo stato e' autorevole anche quando i metadati descrivono un'altra forma.
+% In quel caso lo presentiamo come profilo campionato, senza cambiarlo.
+if hasStress && ~strcmp(Sheet.Initial.ProfileType, 'sampled')
+    expectedSigma = zeros(51,1);
+    if strcmp(Sheet.Initial.ProfileType, 'legendre')
+        expectedSigma = initialStressProfile(Sheet.Geo.t, Sheet.Initial.Coefficients);
+    end
+    shapeTolerance = 1e-10*max(1, max(abs(Sheet.State.Sigma_Res)));
+    if max(abs(Sheet.State.Sigma_Res-expectedSigma)) > shapeTolerance
+        Sheet.Initial.ProfileType = 'sampled';
+        Sheet.Initial.Coefficients = [0 0 0];
+    end
+end
+% Campo di compatibilita' derivato dal vettore: non e' piu' un comando.
+Sheet.Defects.Sig_Long = Sheet.State.Sigma_Res(end);
 % Non esportiamo uno stato che il primo incremento del kernel dovrebbe
 % correggere senza una deformazione imposta. Il limite include la memoria.
 yieldRadius = Sheet.Mat.Sy + Sheet.Mat.H_iso * Sheet.State.Eps_Pl_Final;
@@ -92,6 +157,30 @@ if any(relativeStress > yieldRadius + tolerance)
     error('Coilset:InvalidSheet', ...
         'Lo stato iniziale supera lo snervamento: |sigma-alpha| > Sy + H_iso*eps_pl.');
 end
+diagnostics = diagnoseInitialStress(Sheet.State.Sigma_Res, Sheet.Geo.t, Sheet.Geo.W);
+if strcmp(Sheet.Initial.Reference, 'free') && ~diagnostics.IsBalanced
+    error('Coilset:UnbalancedInitialState', ...
+        ['Una lamiera libera richiede risultante e momento nulli. ', ...
+        'Media %.6g MPa; tensione di momento %.6g MPa. ', ...
+        'Per un vecchio stato vincolato usare lo scarico libero esplicito.'], ...
+        diagnostics.MeanStress, diagnostics.MomentStress);
+end
+end
+
+function value = textChoice(source, name, fallback, options)
+if ~isfield(source, name), source.(name) = fallback; end
+value = lower(strtrim(textValue(source.(name), ['Initial.' name])));
+if ~any(strcmp(value, options))
+    error('Coilset:InvalidSheet', 'Initial.%s non valido: %s.', name, value);
+end
+end
+
+function value = textValue(value, label)
+if ~(ischar(value) && (isrow(value) || isempty(value))) && ...
+        ~(isstring(value) && isscalar(value) && ~ismissing(value))
+    error('Coilset:InvalidSheet', '%s deve essere testo scalare.', label);
+end
+value = char(value);
 end
 
 function requireStruct(value, label)

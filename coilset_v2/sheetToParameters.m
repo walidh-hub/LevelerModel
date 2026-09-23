@@ -3,6 +3,11 @@ function p = sheetToParameters(Sheet, machine)
 %   machine contiene N, P, R, I_in e I_out; tutte le lunghezze sono in mm.
 %   La validazione delle condizioni macchina resta nel kernel.
 Sheet = normalizeSheet(Sheet);
+if ~strcmp(Sheet.Initial.Reference, 'free')
+    error('Coilset:InitialStateRequiresRelease', ...
+        ['La lamiera contiene uno stato legacy vincolato. Aprirla in SheetSpecApp ', ...
+        'e usare Release to free sheet; verificare la nuova curvatura prima di simulare.']);
+end
 if ~isstruct(machine) || ~isscalar(machine)
     error('Coilset:InvalidMachine', 'La macchina deve essere una struttura scalare.');
 end

@@ -4,16 +4,24 @@ folder = fileparts(fileparts(mfilename('fullpath')));
 output = fullfile(folder,'tests','output');
 if ~isfolder(output), mkdir(output); end
 sheet = normalizeSheet();
+sheet.Initial.ProfileType = 'legendre';
+sheet.Initial.Coefficients = [-100 0 0];
+sheet.State.Sigma_Res = initialStressProfile(sheet.Geo.t,[-100 0 0]);
+sheet = normalizeSheet(sheet);
 generator = SheetSpecApp(sheet,'off');
 cleanupGenerator = onCleanup(@() delete(generator));
 generator.saveSheet(fullfile(output,'example_coilset.sheet'));
 app = LevelerApp('off');
 cleanupApp = onCleanup(@() delete(app));
 app.setSheet(sheet);
+app.Edit_MinX.Value = -6; app.Edit_MaxX.Value = 6;
+app.Edit_MinY.Value = -2; app.Edit_MaxY.Value = 2;
 options = struct('GridSize',10,'RefinementRounds',2,'MaxEvaluations',180, ...
     'ProgressFcn',@(~) true);
 r = app.runOptimization(options);
 assert(~isempty(r.ParetoIndices),'La prova integrata deve trovare campioni ammissibili.');
+assert(any(strcmp(r.Status,'contact_infeasible')), ...
+    'Le traiettorie libere incompatibili devono essere escluse anche dall''ottimizzatore.');
 app.openPareto();
 viewer = app.ParetoWindow;
 viewer.UIFigure.Visible = 'off';
@@ -28,6 +36,11 @@ exportapp(app.UIFigure,fullfile(output,'simulator.png'));
 exportapp(viewer.UIFigure,fullfile(output,'pareto.png'));
 exportapp(generator.ControlFigure,fullfile(output,'sheet_controls.png'));
 exportapp(generator.GraphFigure,fullfile(output,'sheet_graphs.png'));
+% Lo stesso stato richiesto dall'utente nel punto con rulli disimpegnati.
+% Se la curvatura non entra nel varco, l'UI deve mostrarne l'esclusione.
+app.selectIntermesh(-6,-2);
+drawnow;
+exportapp(app.UIFigure,fullfile(output,'open_rolls.png'));
 fprintf('REAL_KERNEL_DEMO: %d evaluations, %d feasible, %d Pareto, %.3f seconds\n', ...
     r.EvaluationCount,nnz(r.Feasible),numel(r.ParetoIndices),r.ElapsedSeconds);
 save(fullfile(output,'preview_results.mat'),'r');

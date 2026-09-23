@@ -191,18 +191,30 @@ result.Method = 'Griglia e affinamento locale; frontiera approssimata sui punti 
             curvature = metric(metrics, 'Curvature');
             peak = metric(metrics, 'Max_Total_Stress');
             converged = metric(metrics, 'Converged');
+            % Il kernel puo' completare una verifica numerica e dimostrare
+            % che la traiettoria non e' fisicamente ammissibile. Convergenza
+            % e limite Rm, da soli, non bastano a includerla nel Pareto.
+            kernelFeasible = 1;
+            contactFeasible = 1;
+            if isfield(metrics,'Feasible'), kernelFeasible = metric(metrics,'Feasible'); end
+            if isfield(metrics,'Contact_Feasible'), contactFeasible = metric(metrics,'Contact_Feasible'); end
             curvatureObjective = abs(curvature) * 1000;
             objectives(count, :) = [residual, curvatureObjective];
             signedCurvature(count) = curvature;
             peakStress(count) = peak;
-            if ~all(isfinite([residual curvature curvatureObjective peak converged]))
+            if ~all(isfinite([residual curvature curvatureObjective peak converged kernelFeasible contactFeasible]))
                 status{count} = 'nonfinite';
-            elseif residual < 0 || peak < 0 || ~ismember(converged, [0 1])
+            elseif residual < 0 || peak < 0 || ...
+                    ~all(ismember([converged kernelFeasible contactFeasible], [0 1]))
                 status{count} = 'invalid_metrics';
             elseif ~converged
                 status{count} = 'not_converged';
+            elseif ~contactFeasible
+                status{count} = 'contact_infeasible';
             elseif peak > base.Rm
                 status{count} = 'stress_limit';
+            elseif ~kernelFeasible
+                status{count} = 'kernel_infeasible';
             else
                 status{count} = 'ok';
                 feasible(count) = true;

@@ -121,7 +121,7 @@ options.RefinementRounds = 0;
 result = optimizeIntermesh(struct('Rm', 250), [0 1; 0 1], options);
 applied = [];
 explorer = ParetoExplorer(result, @recordSelection);
-cleanup = onCleanup(@() delete(explorer)); %#ok<NASGU>
+cleanup = onCleanup(@() delete(explorer));
 explorer.UIFigure.Visible = 'off';
 index = result.ParetoIndices(1);
 explorer.selectPoint(index);
@@ -161,7 +161,7 @@ verifyTrue(testCase, all(result.Feasible)); % Il limite Rm e' inclusivo.
 verifyEqual(testCase, numel(result.ParetoIndices), 9);
 applied = [];
 explorer = ParetoExplorer(result, @recordSelection);
-cleanup = onCleanup(@() delete(explorer)); %#ok<NASGU>
+cleanup = onCleanup(@() delete(explorer));
 explorer.UIFigure.Visible = 'off';
 explorer.PointSelector.Value = 9;
 explorer.PointSelector.ValueChangedFcn(explorer.PointSelector, []);
@@ -189,7 +189,7 @@ assumeTrue(testCase, usejava('jvm'), 'Il test grafico richiede la JVM MATLAB.');
 options = settings(@constantKernel);
 result = optimizeIntermesh(struct('Rm', 50), [0 1; 0 1], options);
 explorer = ParetoExplorer(result);
-cleanup = onCleanup(@() delete(explorer)); %#ok<NASGU>
+cleanup = onCleanup(@() delete(explorer));
 explorer.UIFigure.Visible = 'off';
 verifyEmpty(testCase, explorer.SelectedIndex);
 verifyEqual(testCase, char(explorer.ApplyButton.Enable), 'off');

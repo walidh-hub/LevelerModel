@@ -15,7 +15,7 @@ function results = studyInitialStressProfiles(outputFigure)
     end
 
     sheet = normalizeSheet();
-    sheet.Defects.Sig_Long = 0; % Disattiva la conversione legacy lineare.
+    sheet.Defects.Sig_Long = 0; % Il vettore di stato rimane autorevole.
     sheet.State.Sigma_Res = zeros(51, 1);
     sheet.State.Eps_Pl_Final = zeros(51, 1);
     sheet.State.Alpha_Final = zeros(51, 1);
@@ -92,8 +92,8 @@ function results = studyInitialStressProfiles(outputFigure)
     results.Summary = struct2table(rmfield(cases, {'InitialSigma', 'FinalSigma'}));
     disp(results.Summary);
     fprintf('Verifiche superate: equilibrio discreto e ritorno elastico.\n');
-    fprintf(['Nota: con i rulli aperti il kernel impone comunque kappa=0; ', ...
-        'questo studio verifica un ciclo elastico, non il contatto libero.\n']);
+    fprintf(['Nota: questo confronto verifica lo stato scaricato; ', ...
+        'per il passaggio reale controllare anche Metrics.Contact_Feasible.\n']);
     if strlength(outputFigure) > 0
         exportProfileFigure(outputFigure, z, cases(2:4));
     end

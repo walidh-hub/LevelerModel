@@ -40,6 +40,7 @@ classdef LevelerApp < matlab.apps.AppBase
             % corrente se il file in ingresso contiene dati non supportati.
             assert(~app.IsRunning,'Leveler:Busy','Attendere o annullare il calcolo corrente.');
             sheet = normalizeSheet(sheet);
+            app.requireFreeSheet(sheet);
             app.invalidateResults();
             app.CurrentSheetData = sheet;
             app.Lbl_SheetInfo.Text = formatSheetSummary(sheet);
@@ -118,11 +119,16 @@ classdef LevelerApp < matlab.apps.AppBase
             app.Edit_I_out.Value = outlet;
             app.drawDetailPlots();
             if ~isempty(app.GridResults), app.drawObjectiveMaps([inlet outlet]); end
+            initial = diagnoseInitialStress(p.Initial_Sigma,p.t,p.W);
             app.Lbl_Result.Text = sprintf(['IN %.4g / OUT %.4g mm\n' ...
-                'Residual RMS %.4g MPa | |curvature| %.4g 1/m'], ...
-                inlet, outlet, metrics.Residual_Stress_RMS, abs(metrics.Curvature)*1000);
-            if metrics.Max_Total_Stress > p.Rm
-                app.Lbl_Result.Text = [app.Lbl_Result.Text newline 'Peak stress exceeds Rm: excluded from optimization.'];
+                'RMS %.4g -> %.4g MPa\n|curvature| %.4g -> %.4g 1/m'], ...
+                inlet, outlet, initial.RMS, metrics.Residual_Stress_RMS, ...
+                abs(p.K0)*1000, abs(metrics.Curvature)*1000);
+            if ~metrics.Feasible
+                app.Lbl_Result.Text = [app.Lbl_Result.Text newline ...
+                    'Excluded: ' metrics.FailureReason];
+            elseif metrics.No_Contact
+                app.Lbl_Result.Text = [app.Lbl_Result.Text newline 'Free pass: initial state preserved.'];
             end
             app.Btn_ShowStress.Enable = 'on';
             app.Btn_ShowHysteresis.Enable = 'on';
@@ -143,7 +149,9 @@ classdef LevelerApp < matlab.apps.AppBase
                 if isequal(file, 0), return; end
                 filename = fullfile(folder, file);
             end
-            Session.Version = 2;
+            % I risultati della versione 2 usavano la precedente cinematica
+            % dei rulli inattivi: non possono essere riutilizzati come nuovi.
+            Session.Version = 3;
             Session.Sheet = normalizeSheet(app.CurrentSheetData);
             Session.Machine = app.readParameters();
             Session.Bounds = [app.Edit_MinX.Value app.Edit_MaxX.Value; ...
@@ -157,30 +165,79 @@ classdef LevelerApp < matlab.apps.AppBase
             save(filename, 'Session', '-mat');
         end
 
+        function sheet = exportExitSheet(app, filename)
+            % Il nuovo passaggio deve partire dallo stato finale completo,
+            % non solo dal coilset o da un valore RMS.
+            assert(~app.IsRunning,'Leveler:Busy','Attendere la fine del calcolo.');
+            assert(~isempty(app.CurrentDetailData),'Leveler:NoExitState', ...
+                'Simulare prima un punto per esportare lo stato in uscita.');
+            d = app.CurrentDetailData;
+            assert(d.Metrics.Feasible,'Leveler:InfeasibleExitState', ...
+                'Non esportare come lamiera trattata un punto non ammissibile.');
+            sheet = app.CurrentSheetData;
+            sheet.Defects.K0_Geo = d.Curvature;
+            sheet.Defects.Sig_Long = 0;
+            sheet.State.Sigma_Res = d.Sigma_Res;
+            sheet.State.Alpha_Final = d.Alpha_Final;
+            sheet.State.Eps_Pl_Final = d.Eps_Pl_Final;
+            sheet.Initial.ProfileType = 'sampled';
+            sheet.Initial.Coefficients = [0 0 0];
+            sheet.Initial.Source = 'simulated';
+            sheet.Initial.Memory = 'preserved';
+            sheet.Initial.Reference = 'free';
+            sheet.Initial.Notes = sprintf('Leveler exit: intermesh IN %.6g, OUT %.6g mm.', ...
+                d.p.I_in,d.p.I_out);
+            sheet = normalizeSheet(sheet);
+            if nargin < 2
+                [file,folder] = uiputfile('*.sheet','Export free exit state');
+                if isequal(file,0), return; end
+                filename = fullfile(folder,file);
+            end
+            Sheet = sheet; % Nome della variabile nel formato .sheet.
+            save(filename,'Sheet','-mat');
+        end
+
         function loadSession(app, filename)
             assert(~app.IsRunning,'Leveler:Busy','Attendere o annullare il calcolo corrente.');
-            if nargin < 2
+            interactive = nargin < 2;
+            if interactive
                 [file, folder] = uigetfile('*.mat', 'Open coilset session');
                 if isequal(file, 0), return; end
                 filename = fullfile(folder, file);
             end
             loaded = load(filename, '-mat');
-            assert(isfield(loaded, 'Session') && loaded.Session.Version == 2, ...
-                'Leveler:SessionVersion', 'Aprire una sessione della versione coilset_v2.');
+            assert(isfield(loaded,'Session') && isstruct(loaded.Session) && ...
+                isscalar(loaded.Session) && isfield(loaded.Session,'Version') && ...
+                isscalar(loaded.Session.Version) && any(loaded.Session.Version == [2 3]), ...
+                'Leveler:SessionVersion', 'Aprire una sessione coilset di versione 2 o 3.');
             s = loaded.Session;
             sheet = normalizeSheet(s.Sheet);
+            if strcmp(sheet.Initial.Reference,'legacy-loaded') && interactive
+                sheet = app.reviewLegacySheet(sheet);
+                if isempty(sheet), return; end
+            end
+            app.requireFreeSheet(sheet);
+            previousModel = s.Version == 2;
+            if previousModel
+                % Recuperiamo gli input, mai mappe/Pareto calcolati con
+                % un'altra fisica. La sessione corrente cambia solo dopo
+                % che tutti gli ingressi sono stati controllati.
+                s.Results = [];
+                s.HasDetail = false;
+            end
             validateLevelerParameters(s.Machine);
             validateattributes(s.Bounds, {'numeric'}, {'size',[2 2],'finite','real'});
             assert(all(s.Bounds(:,2)>s.Bounds(:,1)), 'Leveler:Bounds', 'Intervalli non validi.');
             validateattributes(s.Selected, {'numeric'}, {'size',[1 2],'finite','real'});
             if ~isempty(s.Results)
                 app.validateSavedResults(s.Results, s.Bounds);
-                expected = sheetToParameters(sheet, s.Machine);
+                expected = validateLevelerParameters(sheetToParameters(sheet, s.Machine));
+                actualBase = validateLevelerParameters(s.Results.Base);
                 fields = {'N','P','R','t','W','E','Sy','H_iso','H_kin','K0','Rm', ...
-                          'Initial_Sigma','Initial_Alpha','Initial_Eps_Pl'};
+                          'Initial_Sigma','Initial_Alpha','Initial_Eps_Pl','Initial_Kappa'};
                 for k = 1:numel(fields)
                     name = fields{k};
-                    assert(isequal(expected.(name), s.Results.Base.(name)), ...
+                    assert(isequal(expected.(name), actualBase.(name)), ...
                         'Leveler:SessionMismatch', 'I risultati non corrispondono agli input salvati.');
                 end
             end
@@ -208,6 +265,10 @@ classdef LevelerApp < matlab.apps.AppBase
             end
             if ~isempty(s.Results) && ~isempty(s.Results.ParetoIndices)
                 app.Btn_Pareto.Enable = 'on';
+            end
+            if previousModel
+                app.Lbl_Result.Text = ['Previous session inputs loaded. ' ...
+                    'Run again: saved results used the previous roller model.'];
             end
         end
 
@@ -274,7 +335,43 @@ classdef LevelerApp < matlab.apps.AppBase
             if isequal(file,0), return; end
             loaded = load(fullfile(folder,file),'-mat');
             assert(isfield(loaded,'Sheet'),'Leveler:SheetFile','Il file non contiene Sheet.');
-            app.setSheet(loaded.Sheet);
+            sheet = normalizeSheet(loaded.Sheet);
+            if strcmp(sheet.Initial.Reference,'legacy-loaded')
+                sheet = app.reviewLegacySheet(sheet);
+                if isempty(sheet), return; end
+            end
+            app.setSheet(sheet);
+        end
+
+        function sheet = reviewLegacySheet(app, sheet)
+            % Prepariamo il risultato prima della scelta: la conversione
+            % cambia lo stato fisico e non equivale a cambiare etichetta.
+            released = releaseSheetState(sheet);
+            before = diagnoseInitialStress(sheet.State.Sigma_Res,sheet.Geo.t,sheet.Geo.W);
+            after = diagnoseInitialStress(released.State.Sigma_Res,released.Geo.t,released.Geo.W);
+            message = sprintf(['This file contains an initial force or bending moment.\n' ...
+                'A free release would change:\nK0: %.5g -> %.5g 1/m\n' ...
+                'RMS: %.5g -> %.5g MPa\n\n' ...
+                'Apply the released state, or open the sheet editor to define a residual profile. ' ...
+                'The original file will not be overwritten.'], ...
+                sheet.Defects.K0_Geo*1000,released.Defects.K0_Geo*1000,before.RMS,after.RMS);
+            choice = uiconfirm(app.UIFigure,message,'Initial state needs review', ...
+                'Options',{'Apply free state','Open sheet editor','Cancel'}, ...
+                'DefaultOption',2,'CancelOption',3);
+            if strcmp(choice,'Apply free state')
+                sheet = released;
+            elseif strcmp(choice,'Open sheet editor')
+                SheetSpecApp(sheet);
+                sheet = [];
+            else
+                sheet = [];
+            end
+        end
+
+        function requireFreeSheet(~, sheet)
+            assert(strcmp(sheet.Initial.Reference,'free'), 'Leveler:InitialStateNeedsReview', ...
+                ['La lamiera contiene forza o momento iniziale. Aprirla in SheetSpecApp ' ...
+                 'e definire il profilo libero oppure usare esplicitamente releaseSheetState(Sheet).']);
         end
 
         function invalidateResults(app)
@@ -397,14 +494,24 @@ classdef LevelerApp < matlab.apps.AppBase
                 fill(ax,d.Machine.Xc(k)+p.R*cos(angle),d.Machine.Yc(k)+p.R*sin(angle), ...
                     [0.85 0.85 0.85],'EdgeColor','k');
                 segment = d.Segments(k);
-                plot(ax,segment.x_global(end),segment.Deflection(end),'ro','MarkerFaceColor','r');
-                text(ax,segment.x_global(end),segment.Deflection(end)+(-1)^(k+1)*p.R/2, ...
-                    sprintf('%.4f rad',atan(segment.Slope(end))), ...
-                    'HorizontalAlignment','center','Color','r','FontSize',8);
+                if d.Machine.Active(k)
+                    plot(ax,segment.x_global(end),segment.Deflection(end),'ro','MarkerFaceColor','r');
+                    text(ax,segment.x_global(end),segment.Deflection(end)+(-1)^(k+1)*p.R/2, ...
+                        sprintf('%.4f rad',atan(segment.Slope(end))), ...
+                        'HorizontalAlignment','center','Color','r','FontSize',8);
+                end
             end
-            title(ax,'Machine geometry and elastic line'); xlabel(ax,'Length [mm]'); ylabel(ax,'Height [mm]');
+            if d.Metrics.No_Contact && ~d.Metrics.Free_Path_Verified
+                title(ax,'No free path through these roller positions');
+            elseif d.Metrics.No_Contact
+                title(ax,'Free sheet path - clearance verified');
+            else
+                title(ax,'Machine geometry and elastic line');
+            end
+            xlabel(ax,'Length [mm]'); ylabel(ax,'Height [mm]');
             xlim(ax,[min(x)-p.P max(x)+p.P]);
-            ylim(ax,[min(d.Machine.Yc)-1.1*p.R max(d.Machine.Yc)+1.1*p.R]);
+            ylim(ax,[min([y-p.t/2;d.Machine.Yc-1.1*p.R]) ...
+                max([y+p.t/2;d.Machine.Yc+1.1*p.R])]);
             hold(ax,'off');
 
             ax = app.Ax_Curvature;
@@ -465,7 +572,7 @@ classdef LevelerApp < matlab.apps.AppBase
             function drawFiber(z)
                 [~,index] = min(abs(d.z-z));
                 z = d.z(index);
-                strain = -z*(d.Kappa-d.Initial_Kappa);
+                strain = d.Axial_Strain_History-z*(d.Kappa-d.Initial_Kappa);
                 stress = d.Stress_History(:,index);
                 cla(ax); hold(ax,'on'); grid(ax,'on');
                 plot(ax,strain,stress,'b-','LineWidth',1.5);
@@ -505,13 +612,15 @@ classdef LevelerApp < matlab.apps.AppBase
             app.SessionMenu = menu;
             uimenu(menu,'Text','Save...','MenuSelectedFcn',@(~,~) app.runSafely(@() app.saveSession()));
             uimenu(menu,'Text','Open...','MenuSelectedFcn',@(~,~) app.runSafely(@() app.loadSession()));
+            uimenu(menu,'Text','Export exit sheet...', ...
+                'MenuSelectedFcn',@(~,~) app.runSafely(@() app.exportExitSheet()));
             app.GridLayoutMain = uigridlayout(app.UIFigure,[1 2]);
             app.GridLayoutMain.ColumnWidth = {310,'1x'};
             app.LeftSidebar = uipanel(app.GridLayoutMain,'Title','Machine Controls');
             sl = uigridlayout(app.LeftSidebar,[22 4]);
             sl.ColumnWidth = {'1x','1x',48,48};
-            sl.RowHeight = [repmat({24},1,9),{118},repmat({27},1,10),{64},{'1x'}];
-            sl.RowSpacing = 5; sl.Scrollable = 'on';
+            sl.RowHeight = [repmat({24},1,9),{118},repmat({27},1,8),{20,20,100,'1x'}];
+            sl.RowSpacing = 4; sl.Scrollable = 'on';
             labelAt('MACHINE',1,[1 4],true);
             app.Edit_N = numberAt('Rollers N:',2,11,[3 Inf]);
             app.Edit_N.RoundFractionalValues = 'on';

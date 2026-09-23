@@ -4,6 +4,13 @@ Studio del 23 settembre 2026 per **acciaio, svolto e libero a temperatura
 ambiente**, prima della spianatura. Questa cartella contiene ricerca,
 dimostratore e proposta progettuale; non modifica la fisica delle applicazioni.
 
+**Aggiornamento dopo l'integrazione:** questa nota conserva la diagnosi del
+modello precedente. La proposta e ora integrata; comportamento corrente,
+migrazione e limiti del contatto sono descritti nel [README della suite](../README.md).
+Il dimostratore puo essere rieseguito sul nuovo kernel, ma un profilo materiale
+conservato non implica che la traiettoria libera entri nel varco fra i rulli:
+verificare anche `Metrics.Contact_Feasible`.
+
 ## Risposta al dubbio iniziale
 
 Una lamiera libera, anche curva, **può avere tensioni residue nello spessore**.
@@ -139,8 +146,8 @@ Nei tre profili autoequilibrati la curvatura finale rimane −0,2 1/m. I numeri
 sono **calcoli dimostrativi**, non tensioni misurate né valori suggeriti dalla
 letteratura. L'RMS non è determinato dal solo valore di superficie.
 
-Il caso con intermesh −6/−2 mm è un ciclo elastico di appiattimento e rilascio
-nel kernel corrente: le sezioni inattive impongono ancora `kappa=0`. Non è una
+Nel kernel precedente il caso con intermesh −6/−2 mm era un ciclo elastico di
+appiattimento e rilascio: le sezioni inattive imponevano `kappa=0`. Non era una
 soluzione verificata del contatto libero. Con coilset più elevato potrebbe
 introdurre plasticità artificiale. Prima di usare tutta la zona “rulli aperti”
 come riferimento fisico occorre trattare separatamente questo aspetto.

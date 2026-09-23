@@ -28,8 +28,10 @@ app.setSheet(normalizeSheet());
 
 ## Utilizzo
 
-1. Nel generatore impostare materiale, spessore, larghezza, coilset e tensione
-   longitudinale iniziale. Salvare il file `.sheet`.
+1. Nel generatore impostare materiale, spessore, larghezza e coilset libero.
+   Scegliere un profilo residuo nullo, parametrico oppure importato; controllare
+   grafico, RMS ed equilibrio. Dichiarare provenienza e memoria, poi salvare
+   il file `.sheet`.
 2. Nel simulatore caricare il file e impostare numero, passo e raggio dei rulli.
    **SIMULATE POINT** calcola gli intermesh scritti nei campi IN e OUT.
 3. Definire minimo e massimo di ciascun intermesh e premere **RUN OPTIMIZATION**.
@@ -53,6 +55,10 @@ due mappe degli obiettivi a destra. I cerchi sulle mappe indicano campioni del
 Pareto; le croci indicano punti esclusi. Un clic sulle mappe seleziona il
 campione ammissibile piu vicino. **Roll Stress** e **Hardening Cycle** aprono
 i dettagli. Il menu **Session** salva e riapre input e risultati della v2.
+**Export exit sheet...** esporta una nuova lamiera con curvatura, tensioni e
+memoria plastica del punto ammissibile visualizzato. Le sessioni salvate con
+la precedente fisica vengono riaperte come soli input: mappe e Pareto devono
+essere ricalcolati.
 
 Un calcolo annullato conserva i campioni gia valutati e lo dichiara a video.
 I punti con errore, mancata convergenza, risultati non finiti o tensione
@@ -70,6 +76,11 @@ e un criterio di esclusione del modello, non una simulazione del danno.
 - `normalizeSheet.m`: validazione e conversione dei file `.sheet`.
 - `sheetToParameters.m`: unico mapping da lamiera/macchina ai parametri fisici.
 - `formatSheetSummary.m`: testo informativo della lamiera.
+- `initialStressProfile.m`: modi P2/P3/P4 autoequilibrati su 51 nodi.
+- `diagnoseInitialStress.m`: RMS e risultanti del profilo.
+- `importStressProfile.m`: validazione e ricampionamento di un profilo misurato.
+- `releaseSheetState.m`: conversione esplicita di uno stato caricato in libero.
+- `unloadSection.m`: scarico elastoplastico condiviso da kernel e conversione.
 - `optimizeIntermesh.m`: griglia e affinamento locale con budget finito.
 - `paretoMask.m`: dominanza fra obiettivi, indipendente dal modello fisico.
 - `ParetoExplorer.m`: selezione dei campioni e visualizzazione dei vincoli.
@@ -102,16 +113,52 @@ Il file `.sheet` e un file MAT contenente la variabile `Sheet`:
 ```matlab
 Sheet.Mat     % E, Sy, Rm, Model='Linear', H_iso, H_kin
 Sheet.Geo     % t, W [mm]
-Sheet.Defects % K0_Geo [1/mm], Sig_Long [MPa]
+Sheet.Defects % K0_Geo libero [1/mm], Sig_Long derivato [MPa]
 Sheet.State   % Sigma_Res, Alpha_Final, Eps_Pl_Final: 51x1
+Sheet.SchemaVersion % 3
+Sheet.Initial % ProfileType, Coefficients, Source, Process, Memory, Reference, Notes
 ```
 
-`Sig_Long` definisce un profilo iniziale lineare lungo lo spessore quando
-lo stato e vergine. Un profilo lineare non nullo porta un momento iniziale:
-non rappresenta una tensione residua autoequilibrata di una lamiera libera.
-Gli stati plastici gia presenti nei file sono conservati. Nel generatore,
-modificare un input crea una nuova lamiera iniziale e azzera la memoria;
-aprire e risalvare senza modifiche la conserva.
+Il dato fisico autorevole e `State.Sigma_Res`, ordinato da `z=-t/2` a `z=+t/2`.
+I metadati non ricostruiscono o sostituiscono un vettore di stato gia fornito.
+`Sig_Long` riporta la tensione dell'ultima fibra per compatibilita: non e piu
+l'ingresso con cui creare una retta nei file nuovi. Il default assume profilo
+nullo, senza pretendere che il prodotto reale sia privo di tensioni.
+
+Il profilo parametrico combina P2, P3 e P4; i coefficienti sono in MPa e ciascun
+modo vale uno sulla faccia superiore. I modi vengono equilibrati con la stessa
+quadratura `trapz` usata dal kernel. P2 e P4 sono simmetrici, P3 antisimmetrico;
+sono forme ipotizzate, non preset quantitativi di laminazione a caldo/freddo.
+Il coilset libero resta indipendente dal profilo. Una funzione non lineare
+nello spessore e compatibile con incrudimenti materiali lineari.
+
+L'importazione CSV/TXT usa le intestazioni obbligatorie `z_mm` e `sigma_MPa`, con
+coordinate crescenti, uniche e comprendenti le due facce `-t/2` e `+t/2`.
+Il profilo e interpolato linearmente sui 51 nodi e verificato dopo
+l'interpolazione: non vengono sottratte silenziosamente forza o momento.
+Nella lamiera libera uniforme lungo la larghezza si richiedono risultante e
+momento nulli entro tolleranza; il controllo locale di snervamento include
+backstress e incrudimento accumulato. Un import non valido lascia intatto lo
+stato precedente.
+
+`Memory='as-received'` dichiara parametri riferiti al materiale ricevuto e
+memoria iniziale nulla per gli incrementi successivi; non significa materiale
+mai deformato. `Memory='preserved'` conserva i vettori importati, compresa la
+memoria di un passaggio precedente. Modificare materiale, coilset o profilo
+non azzera automaticamente `Alpha_Final` o `Eps_Pl_Final`: il reset e
+un'azione esplicita. Non si puo identificare la memoria dal solo profilo di
+tensione, ne aggiungere di nuovo una storia di incrudimento gia inclusa in Sy.
+
+I vecchi ingressi `Sig_Long` vengono interpretati con la loro semantica
+originale. Se producono forza o momento non nulli, restano marcati
+`Reference='legacy-loaded'` e non possono alimentare la simulazione libera.
+Il generatore offre **Release to free state**: esegue lo scarico completo e
+aggiorna curvatura, tensioni, backstress e deformazione plastica. In alternativa
+si puo usare **REPLACE LEGACY STRESS WITH ASSUMPTION** o importare un profilo:
+queste scelte mantengono il coilset assegnato e la memoria, sostituendo la
+tensione con un nuovo dato. Il simulatore mostra una proposta
+di conversione con i valori prima/dopo; nessun vecchio file viene sovrascritto
+automaticamente e nessun valore superficiale viene reinterpretato come P2.
 
 I vecchi file lineari sono accettati (`P1` viene convertito in `H_iso`);
 se `Rm` manca viene usato `1.5*Sy`, come nella versione precedente. Modelli
@@ -126,6 +173,25 @@ del contatto circolare a coordinata longitudinale fissata, le tavole lunghe un
 passo e l'intermesh interpolato linearmente fra ingresso e uscita. Il contatto
 e semplificato: non vengono risolte reazioni unilaterali o deformazioni dei rulli.
 La soglia legacy di inattivazione resta `intermesh locale < -0.1 mm`.
+
+Con tutti i rulli disimpegnati si conserva lo stato libero, senza appiattirlo
+prima sulle tavole. Il kernel cerca una traslazione e una pendenza della
+traiettoria parabolica del modello compatibili con i cerchi dei rulli,
+includendo il semispessore della lamiera. Se non trova un passaggio senza
+interferenze, il punto viene escluso dall'ottimizzazione con una motivazione:
+intermesh negativi non garantiscono il passaggio libero di ogni coilset.
+`Metrics.No_Contact` identifica il ramo senza carichi imposti;
+`Metrics.Free_Path_Verified` e `Metrics.Contact_Feasible` ne indicano la
+compatibilita geometrica. Lo stato materiale mostrato per un punto incompatibile
+non e una previsione del trattamento che avverrebbe realmente per contatto.
+
+Nei casi misti i nodi inattivi non impongono piu curvatura nulla: fra i contatti
+si interpola la curvatura; le tratte libere iniziali mantengono il coilset e
+quelle dopo l'ultimo contatto proseguono con lo stato scaricato. Il calcolo
+dei contatti attivi mantiene il modello cinematico precedente, comprese le
+tavole nel sistema geometrico; non risolve le reazioni unilaterali o il
+distacco spontaneo di rulli prescritti come attivi. La verifica completa della
+traiettoria libera riguarda il ramo con tutti i rulli disimpegnati.
 
 Sono corretti alcuni problemi del kernel precedente, quindi **i risultati
 numerici non sono identici a quelli della versione originale**:
@@ -143,7 +209,8 @@ numerici non sono identici a quelli della versione originale**:
 - L'allungamento del percorso e separato dalla deformazione plastica cumulata,
   che non rappresenta un allungamento assiale con segno.
 
-Il test elastico deve recuperare il coilset iniziale senza tensioni residue.
+Il test elastico deve recuperare coilset e profilo residuo iniziali. Il caso
+privo di tensioni iniziali deve restituire RMS nulla.
 I test plastici verificano equilibrio e ammissibilita dello stato finale.
 Questi controlli verificano la coerenza del modello; il confronto con misure
 sperimentali della macchina resta una validazione distinta.
@@ -152,6 +219,11 @@ sperimentali della macchina resta una validazione distinta.
 
 ```matlab
 sheet = normalizeSheet();
+% Esempio ipotizzato: entrambe le superfici a -100 MPa, nucleo teso.
+sheet.Initial.ProfileType = 'legendre';
+sheet.Initial.Coefficients = [-100 0 0];
+sheet.State.Sigma_Res = initialStressProfile(sheet.Geo.t,[-100 0 0]);
+sheet = normalizeSheet(sheet);
 machine = struct('N',11,'P',90,'R',80,'I_in',4,'I_out',0.5);
 p = sheetToParameters(sheet,machine);
 [metrics,data] = Leveler_Kernel(p);
