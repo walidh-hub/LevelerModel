@@ -130,6 +130,76 @@ verifyEqual(testCase,char(app.Btn_Run.Enable),'on');
 clear cleanupDialog cleanup;
 end
 
+function testGradientSettingsAndSessionRoundtrip(testCase)
+app = LevelerApp('on'); cleanup = onCleanup(@() delete(app));
+sheet = normalizeSheet(); sheet.Defects.K0_Geo = 0;
+app.setSheet(sheet);
+app.Edit_MinX.Value = -6; app.Edit_MaxX.Value = -2;
+app.Edit_MinY.Value = -2; app.Edit_MaxY.Value = -1;
+app.Btn_Run.ButtonPushedFcn(app.Btn_Run,[]);
+dialog = findall(groot,'Name','Simulation Settings');
+cleanupDialog = onCleanup(@() delete(dialog(isgraphics(dialog))));
+check = findall(dialog,'Tag','GradientEnabled');
+iterations = findall(dialog,'Tag','GradientMaxIterations');
+tolerance = findall(dialog,'Tag','GradientTolerance');
+initialStep = findall(dialog,'Tag','GradientInitialStep');
+minimumStep = findall(dialog,'Tag','GradientStepTolerance');
+fields = [iterations tolerance initialStep minimumStep];
+verifyFalse(testCase,check.Value);
+for field = fields, verifyEqual(testCase,char(field.Enable),'off'); end
+check.Value = true; check.ValueChangedFcn(check,[]);
+for field = fields, verifyEqual(testCase,char(field.Enable),'on'); end
+check.Value = false; check.ValueChangedFcn(check,[]);
+for field = fields, verifyEqual(testCase,char(field.Enable),'off'); end
+check.Value = true; check.ValueChangedFcn(check,[]);
+iterations.Value = 2; tolerance.Value = 2e-5;
+initialStep.Value = 5; minimumStep.Value = 0.02;
+grid = findall(dialog,'Tag','GridPoints'); grid.Value = 2;
+refine = findall(dialog,'Tag','RefinementRounds'); refine.Value = 0;
+budget = findall(dialog,'Tag','MaxEvaluations'); budget.Value = 12;
+start = findall(dialog,'Tag','StartAnalysis'); start.ButtonPushedFcn(start,[]);
+verifyFalse(testCase,isgraphics(dialog));
+options = app.GridResults.Options;
+verifyTrue(testCase,options.GradientEnabled);
+verifyEqual(testCase,options.GradientMaxIterations,2);
+verifyEqual(testCase,options.GradientTolerance,2e-5);
+verifyEqual(testCase,options.GradientInitialStep,0.05);
+verifyEqual(testCase,options.GradientStepTolerance,0.0002,'AbsTol',eps);
+verifyLessThanOrEqual(testCase,app.GridResults.EvaluationCount,12);
+
+% Le percentuali dell'UI e le frazioni del solver restano coerenti anche
+% quando le impostazioni vengono riprese da una sessione salvata.
+filename = [tempname '.mat']; deleteFile = onCleanup(@() delete(filename));
+app.saveSession(filename);
+app2 = LevelerApp('on'); cleanup2 = onCleanup(@() delete(app2));
+app2.loadSession(filename);
+verifyEqual(testCase,app2.GridResults.Options,options);
+app2.Btn_Run.ButtonPushedFcn(app2.Btn_Run,[]);
+dialog2 = findall(groot,'Name','Simulation Settings');
+cleanupDialog2 = onCleanup(@() delete(dialog2(isgraphics(dialog2))));
+check2 = findall(dialog2,'Tag','GradientEnabled');
+initialStep2 = findall(dialog2,'Tag','GradientInitialStep');
+minimumStep2 = findall(dialog2,'Tag','GradientStepTolerance');
+iterations2 = findall(dialog2,'Tag','GradientMaxIterations');
+tolerance2 = findall(dialog2,'Tag','GradientTolerance');
+verifyTrue(testCase,check2.Value);
+verifyEqual(testCase,char(iterations2.Enable),'on');
+verifyEqual(testCase,iterations2.Value,2);
+verifyEqual(testCase,tolerance2.Value,2e-5);
+verifyEqual(testCase,initialStep2.Value,5);
+verifyEqual(testCase,minimumStep2.Value,0.02,'AbsTol',eps);
+% Spegnere il gradiente deve disattivare anche la relazione fra i passi:
+% questi valori rimangono memorizzati ma non partecipano al calcolo.
+minimumStep2.Value = 20;
+check2.Value = false; check2.ValueChangedFcn(check2,[]);
+start2 = findall(dialog2,'Tag','StartAnalysis'); start2.ButtonPushedFcn(start2,[]);
+verifyFalse(testCase,isgraphics(dialog2));
+verifyFalse(testCase,app2.GridResults.Options.GradientEnabled);
+verifyEqual(testCase,app2.GridResults.Options.GradientStepTolerance,0.2);
+verifyEqual(testCase,app2.GridResults.EvaluationCount,4);
+clear cleanupDialog2 cleanup2 deleteFile cleanupDialog cleanup;
+end
+
 function testUnsimulatedSessionRoundtrip(testCase)
 app = LevelerApp('off'); cleanup = onCleanup(@() delete(app));
 app.setSheet(normalizeSheet());

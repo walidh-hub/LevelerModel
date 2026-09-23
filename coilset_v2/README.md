@@ -35,8 +35,9 @@ app.setSheet(normalizeSheet());
 2. Nel simulatore caricare il file e impostare numero, passo e raggio dei rulli.
    **SIMULATE POINT** calcola gli intermesh scritti nei campi IN e OUT.
 3. Definire minimo e massimo di ciascun intermesh e premere **RUN OPTIMIZATION**.
-   La griglia alimenta le due mappe; i giri successivi aggiungono campioni vicino
-   alla frontiera. Il budget massimo comprende anche la griglia iniziale.
+   La griglia alimenta le due mappe. La spunta **Enable gradient refinement**
+   attiva tre discese locali dopo la griglia; gli eventuali giri Pareto
+   aggiungono poi campioni vicino alla frontiera. Il budget e complessivo.
 4. **OPEN PARETO FRONT** apre il diagramma tensione RMS / curvatura assoluta.
    Cliccare un campione, oppure sceglierlo nell'elenco quando piu punti si
    sovrappongono. Il pannello riporta gli intermesh e i due risultati;
@@ -70,6 +71,52 @@ I punti con errore, mancata convergenza, risultati non finiti o tensione
 massima superiore a `Rm` sono esclusi dal Pareto. Questo confronto con `Rm`
 e un criterio di esclusione del modello, non una simulazione del danno.
 
+## Gradiente opzionale
+
+La spunta e inizialmente disattivata: la ricerca precedente resta disponibile.
+Per provare **soltanto griglia + gradiente**, attivarla e impostare
+**Pareto refinement rounds = 0**. I controlli del gradiente sono:
+
+- **Maximum iterations per gradient search**, predefinito `30`: massimo
+  numero di iterazioni per ciascuna delle tre discese. Un'iterazione puo
+  richiedere diverse simulazioni per le derivate e per ridurre il passo.
+- **Minimum normalized improvement**, predefinito `1e-6`: dopo un passo
+  migliorativo, la discesa si arresta se il guadagno e al massimo questa
+  soglia. Il costo e adimensionale; non e un limite fisico in MPa o in 1/m.
+- **Initial step [% of intermesh range]**, predefinito `10`: il maggior
+  spostamento iniziale fra IN e OUT e il 10% del rispettivo intervallo.
+  La direzione dipende dal gradiente; i limiti del dominio sono rispettati.
+- **Minimum step [% of intermesh range]**, predefinito `0.01`: durante i
+  tentativi il passo viene dimezzato; sotto questa soglia la discesa termina.
+  Per un intervallo IN di 12 mm, 0.01% corrisponde a 0.0012 mm.
+
+Le tre ricerche minimizzano rispettivamente RMS, curvatura assoluta e la loro
+combinazione 50/50. Per ciascuna si parte dal migliore campione disponibile.
+Offset e scale degli obiettivi sono fissati dalla griglia iniziale ammissibile:
+si sottrae il minimo e si divide per l'intervallo osservato. Gli obiettivi
+costanti o quasi nulli usano una scala protetta per evitare di amplificare il
+rumore numerico. Anche IN e OUT sono normalizzati nei propri intervalli.
+
+Il solver stima le derivate con piccole perturbazioni (0.1% dell'intervallo,
+modificabile da script con `GradientDifferenceStep`). Prova un passo nella
+direzione di discesa, lo proietta entro i limiti e lo dimezza se non migliora.
+Non usa toolbox di ottimizzazione e non attiva una ricerca alternativa senza
+derivate. In presenza di uno spigolo puo arrestarsi senza trovare un minimo:
+le motivazioni sono registrate in `results.Gradient.Runs`.
+
+Ogni nuova simulazione, inclusi i tentativi rifiutati e le perturbazioni per
+il gradiente, consuma il budget **Maximum kernel evaluations** ed entra nei
+risultati. I punti gia calcolati sono riutilizzati. Il residuo dopo la griglia
+e ripartito fra le tre discese; i giri Pareto usano quanto rimane. Per esempio,
+griglia `10` e budget `300` significano 100 campioni iniziali e al massimo 200
+nuove simulazioni successive, non 300 iterazioni di gradiente.
+
+Tutti i campioni ammissibili possono contribuire al Pareto, anche quando non
+sono accettati come passi della discesa. Le mappe colorate restano quelle della
+griglia, con i marcatori dei punti Pareto affinati. Parametri e risultati delle
+discese vengono salvati nella sessione; il dialogo ripropone le ultime opzioni
+usate nei risultati correnti.
+
 ## Organizzazione del codice
 
 - `LevelerSuite.m`: sola presentazione e apertura delle due applicazioni.
@@ -89,6 +136,8 @@ e un criterio di esclusione del modello, non una simulazione del danno.
 - `releaseSheetState.m`: conversione esplicita di uno stato caricato in libero.
 - `unloadSection.m`: scarico elastoplastico condiviso da kernel e conversione.
 - `optimizeIntermesh.m`: griglia e affinamento locale con budget finito.
+- `refineIntermeshGradient.m`: una discesa proiettata con differenze finite e
+  riduzione del passo; cache, budget e annullo sono gestiti dall'ottimizzatore.
 - `paretoMask.m`: dominanza fra obiettivi, indipendente dal modello fisico.
 - `ParetoExplorer.m`: selezione dei campioni e visualizzazione dei vincoli.
 
@@ -246,6 +295,16 @@ p = sheetToParameters(sheet,machine);
 options = struct('GridSize',10,'RefinementRounds',2,'MaxEvaluations',300);
 results = optimizeIntermesh(p,[0 6; 0 2],options);
 viewer = ParetoExplorer(results);
+
+% Prova griglia + gradiente semplice, senza giri di affinamento Pareto.
+options.RefinementRounds = 0;
+options.GradientEnabled = true;
+options.GradientMaxIterations = 30;
+options.GradientTolerance = 1e-6;
+options.GradientInitialStep = 0.1;    % 10% del dominio, non mm
+options.GradientStepTolerance = 1e-4; % 0.01% del dominio
+results = optimizeIntermesh(p,[0 6; 0 2],options);
+disp(results.Gradient.Runs); % semi, punti finali, iterazioni e motivi d'arresto
 
 addpath('tests');
 run_all_tests();

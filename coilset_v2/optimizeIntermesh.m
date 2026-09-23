@@ -4,7 +4,7 @@ function result = optimizeIntermesh(base, bounds, options)
 %
 % Variabili: I_in e I_out [mm]. Obiettivi: tensione residua RMS [MPa] e
 % valore assoluto della curvatura finale [1/m], entrambi da minimizzare.
-% Prima viene calcolata la griglia delle mappe, poi si aggiungono punti
+% Prima la griglia, poi il gradiente opzionale, infine gli eventuali giri
 % attorno ai punti non dominati. Non servono toolbox di ottimizzazione.
 % La frontiera e' approssimata sui punti valutati: non certifica un ottimo
 % globale. I limiti mostrati nell'esploratore filtrano questi punti senza
@@ -13,6 +13,12 @@ function result = optimizeIntermesh(base, bounds, options)
 % options.GridSize          10 oppure [numeroIngresso numeroUscita]
 % options.RefinementRounds  2
 % options.MaxEvaluations    300 (deve contenere tutta la griglia)
+% options.GradientEnabled          false: attiva tre discese locali
+% options.GradientMaxIterations    30 per discesa (RMS, curvatura, 50/50)
+% options.GradientTolerance        1e-6: minimo miglioramento normalizzato
+% options.GradientInitialStep      0.1: frazione dell'intervallo IN/OUT
+% options.GradientStepTolerance    1e-4: minimo passo, stessa frazione
+% options.GradientDifferenceStep   1e-3: perturbazione per le derivate
 % options.ProgressFcn      @(state) true per proseguire, false per annullare
 % options.KernelFcn         @Leveler_Kernel; sostituibile nei test
 %
@@ -51,6 +57,7 @@ if maxCalls < prod(gridSize)
     error('Leveler:InsufficientBudget', ...
         'MaxEvaluations deve essere almeno %d per completare la griglia.', prod(gridSize));
 end
+gradientSettings = gradientOptions(options);
 progressFcn = option(options, 'ProgressFcn', []);
 kernelFcn = option(options, 'KernelFcn', @Leveler_Kernel);
 if ~isempty(progressFcn) && ~isa(progressFcn, 'function_handle')
@@ -78,6 +85,9 @@ messages = repmat({''}, maxCalls, 1);
 count = 0;
 gridCount = 0;
 roundNumber = 0;
+gradientRun = 0;
+gradientIteration = 0;
+gradientLimit = 0;
 cancelled = false;
 startTime = tic;
 
@@ -91,6 +101,48 @@ for k = 1:numel(X)
     gridCount = gridCount + 1;
     reportProgress('grid');
 end
+
+%% Gradiente semplice: tre costi scalari, con scale fisse dalla griglia.
+% Le valutazioni delle derivate e della ricerca del passo entrano nel Pareto
+% e nel budget esattamente come le altre simulazioni. Non c'e' un fallback
+% a tentativi: se la discesa si blocca viene registrato il motivo di arresto.
+gradient = struct('Enabled',gradientSettings.GradientEnabled, ...
+    'EvaluationCount',0,'ObjectiveOffset',[0 0],'ObjectiveScale',[1 1], ...
+    'Runs',struct('Weight',{},'StartIndex',{},'FinalIndex',{},'Iterations',{}, ...
+        'StopReason',{},'InitialCost',{},'FinalCost',{},'FinalStep',{},'EvaluationCount',{}));
+gradientStart = count;
+if gradientSettings.GradientEnabled && ~cancelled && any(feasible(1:count))
+    gridValues = objectives(feasible(1:count),:);
+    offset = min(gridValues,[],1);
+    scale = max(gridValues,[],1)-offset;
+    magnitude = max(1,max(abs(gridValues),[],1));
+    constant = scale <= 1e-12*magnitude;
+    % Non amplificare a peso unitario il rumore di un obiettivo quasi nullo.
+    scale(constant) = magnitude(constant);
+    gradient.ObjectiveOffset = offset;
+    gradient.ObjectiveScale = scale;
+    weights = [1 0;0 1;0.5 0.5];
+    for gradientRun = 1:size(weights,1)
+        if cancelled || count>=maxCalls, break; end
+        gradientIteration = 0;
+        reportProgress('gradient');
+        if cancelled, break; end
+        candidates = find(feasible(1:count));
+        costs = ((objectives(candidates,:)-offset)./scale)*weights(gradientRun,:)';
+        [~,best] = min(costs);
+        seed = candidates(best);
+        % Ciascuna discesa riceve una quota del budget residuo; le chiamate
+        % non usate rimangono disponibili alle ricerche successive.
+        gradientLimit = count+ceil((maxCalls-count)/(size(weights,1)-gradientRun+1));
+        runStart = count;
+        run = refineIntermeshGradient(seed,normalizedPoints(seed,:), ...
+            objectives(seed,:),weights(gradientRun,:),offset,scale, ...
+            gradientSettings,@evaluateGradient);
+        run.EvaluationCount = count-runStart;
+        gradient.Runs(end+1,1) = run;
+    end
+end
+gradient.EvaluationCount = count-gradientStart;
 
 % Passo espresso nella frazione dell'intervallo: ingresso e uscita hanno
 % cosi' lo stesso peso anche quando i loro intervalli fisici sono diversi.
@@ -135,7 +187,7 @@ if cancelled
     stopReason = 'cancelled';
 elseif ~any(feasible(1:count))
     stopReason = 'no_feasible_points';
-elseif count >= maxCalls && rounds > 0
+elseif count >= maxCalls && (rounds > 0 || gradientSettings.GradientEnabled)
     stopReason = 'budget';
 else
     stopReason = 'completed';
@@ -165,9 +217,40 @@ result.ElapsedSeconds = toc(startTime);
 result.StopReason = stopReason;
 result.Options = struct('GridSize', gridSize, 'RefinementRounds', rounds, ...
     'MaxEvaluations', maxCalls);
+names = fieldnames(gradientSettings);
+for k = 1:numel(names)
+    result.Options.(names{k}) = gradientSettings.(names{k});
+end
+result.Gradient = gradient;
 result.ObjectiveNames = {'Tensione residua RMS', '|Curvatura finale|'};
 result.ObjectiveUnits = {'MPa', '1/m'};
 result.Method = 'Griglia e affinamento locale; frontiera approssimata sui punti valutati';
+if gradientSettings.GradientEnabled
+    result.Method = 'Griglia, gradiente proiettato e giri Pareto opzionali; frontiera campionata';
+end
+
+    function [index,values,valid,reason] = evaluateGradient(u,iteration)
+        % Cache comune ai tre gradienti e ai successivi giri Pareto.
+        % L'indice zero indica soltanto un arresto prima della simulazione.
+        index = 0; values = [NaN NaN]; valid = false; reason = '';
+        gradientIteration = iteration;
+        if cancelled, reason = 'cancelled'; return; end
+        cached = find(all(abs(normalizedPoints(1:count,:)-u)<=1e-12,2),1);
+        if isempty(cached)
+            if count>=gradientLimit || count>=maxCalls
+                reason = 'budget';
+                return;
+            end
+            evaluate(lower+u.*span);
+            index = count;
+        else
+            index = cached;
+        end
+        values = objectives(index,:);
+        valid = feasible(index);
+        reportProgress('gradient');
+        if cancelled, reason = 'cancelled'; end
+    end
 
     function evaluate(point)
         % Anche un errore del kernel viene archiviato, senza interrompere
@@ -238,6 +321,7 @@ result.Method = 'Griglia e affinamento locale; frontiera approssimata sui punti 
         state = struct('Phase', phase, 'EvaluationCount', count, ...
             'MaxEvaluations', maxCalls, 'GridEvaluationCount', gridCount, ...
             'GridTotal', numel(X), 'RefinementRound', roundNumber, ...
+            'GradientRun',gradientRun,'GradientRuns',3,'GradientIteration',gradientIteration, ...
             'ParetoCount', nnz(paretoMask(objectives(1:count, :), feasible(1:count))), ...
             'LastPoint', [], 'LastObjectives', [], 'LastStatus', '');
         if count > 0
@@ -252,6 +336,35 @@ result.Method = 'Griglia e affinamento locale; frontiera approssimata sui punti 
         end
         cancelled = ~logical(proceed);
     end
+end
+
+function settings = gradientOptions(options)
+% Tutte le soglie sono esplicite e salvate nella sessione con i risultati.
+enabled = option(options,'GradientEnabled',false);
+validateattributes(enabled,{'logical','numeric'}, {'scalar','real','finite'});
+if ~ismember(enabled,[0 1])
+    error('Leveler:InvalidGradientOptions','GradientEnabled deve essere true oppure false.');
+end
+settings = struct('GradientEnabled',logical(enabled), ...
+    'GradientMaxIterations',option(options,'GradientMaxIterations',30), ...
+    'GradientTolerance',option(options,'GradientTolerance',1e-6), ...
+    'GradientInitialStep',option(options,'GradientInitialStep',0.1), ...
+    'GradientStepTolerance',option(options,'GradientStepTolerance',1e-4), ...
+    'GradientDifferenceStep',option(options,'GradientDifferenceStep',1e-3));
+validateattributes(settings.GradientMaxIterations,{'numeric'}, ...
+    {'scalar','real','finite','integer','positive'});
+validateattributes(settings.GradientTolerance,{'numeric'}, ...
+    {'scalar','real','finite','positive'});
+validateattributes(settings.GradientInitialStep,{'numeric'}, ...
+    {'scalar','real','finite','>=',1e-8,'<=',1});
+validateattributes(settings.GradientStepTolerance,{'numeric'}, ...
+    {'scalar','real','finite','>=',1e-8,'<=',1});
+if settings.GradientEnabled && settings.GradientStepTolerance>settings.GradientInitialStep
+    error('Leveler:InvalidGradientOptions', ...
+        'Il passo minimo del gradiente non puo superare il passo iniziale.');
+end
+validateattributes(settings.GradientDifferenceStep,{'numeric'}, ...
+    {'scalar','real','finite','>=',1e-8,'<=',0.1});
 end
 
 function value = option(options, name, default)
