@@ -195,5 +195,5 @@ function [geometry,clear] = releaseTail(geometry,index,kappa,p)
         clearance(roll) = min(clearance(roll),minimum);
     end
     geometry.Minimum_Clearance = clearance;
-    clear = all(clearance>=-3e-6);
+    clear = all(clearance>=-contactToleranceMm());
 end

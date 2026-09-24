@@ -36,7 +36,7 @@ function testElasticContactHasFreeEndsAndRecoversCoilset(testCase)
     verifyTrue(testCase, metrics.Converged);
     verifyGreaterThan(testCase,abs(data.Segments(1).Slope(1)),1e-5);
     verifyTrue(testCase,any(data.Machine.Active));
-    verifyGreaterThanOrEqual(testCase,min(data.Machine.Minimum_Clearance),-3e-6);
+    verifyGreaterThanOrEqual(testCase,min(data.Machine.Minimum_Clearance),-contactToleranceMm());
     verifyEqual(testCase,sum(data.Machine.Reaction),0,'AbsTol',1e-2);
     verifyEqual(testCase,sum(data.Machine.Reaction_Moment),0,'AbsTol',1);
     verifyEqual(testCase, metrics.Curvature, p.K0, 'AbsTol', 1e-11);
@@ -175,7 +175,7 @@ function testNegativeIntermeshProducesContactAndPlasticBending(testCase)
     verifyTrue(testCase,any(data.Machine.Active));
     verifyGreaterThan(testCase,max(data.Eps_Pl_Final),1e-4);
     verifyGreaterThan(testCase,abs(metrics.Curvature-p.K0),1e-4);
-    verifyGreaterThanOrEqual(testCase,min(data.Machine.Minimum_Clearance),-3e-6);
+    verifyGreaterThanOrEqual(testCase,min(data.Machine.Minimum_Clearance),-contactToleranceMm());
     verifyContactClearance(testCase,data,p);
 end
 
@@ -305,7 +305,7 @@ function verifyContactClearance(testCase,data,p)
     end
     for roll = 1:p.N
         distance = hypot(denseX-data.Machine.Xc(roll),denseY-data.Machine.Yc(roll));
-        verifyGreaterThanOrEqual(testCase,min(distance),p.R+p.t/2-4e-6);
+        verifyGreaterThanOrEqual(testCase,min(distance),p.R+p.t/2-contactToleranceMm()-2e-6);
     end
 end
 

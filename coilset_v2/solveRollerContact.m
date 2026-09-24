@@ -66,7 +66,7 @@ function geometry = solveRollerContact(p, naturalKappa, release)
         totalIterations = totalIterations+iterations;
         if ~solved, break; end
         [clearance,criticalX] = checkClearance(q,mesh,p,machineX,machineY,radius,release);
-        bad = find(clearance < -2e-6);
+        bad = find(clearance < -contactToleranceMm());
         if isempty(bad)
             converged = true;
             break;
@@ -153,11 +153,10 @@ function [q,lambda,converged,residual,iterations] = contactQuadraticProgram(H,f,
     lambda = ones(count,1);
     converged = false;
     residual = inf;
-    % La verifica indipendente sui cerchi e' a 2e-6 mm. Una soglia KKT
-    % molto piu' stretta rende fragile Cholesky sui vincoli quasi coincidenti
-    % senza migliorare la geometria. La soglia interna di 1e-6 e' seguita
-    % sempre dalla verifica geometrica indipendente, anche dopo lo scarico.
-    tolerance = 1e-6;
+    % Il residuo KKT combina fattibilita' primale, duale scalata e
+    % complementarita': la sua soglia numerica non e' una distanza in mm.
+    % La distanza esatta dai cerchi e' verificata separatamente.
+    tolerance = 1e-3;
     scale = max(1,norm(f,inf));
     % H ha due modi rigidi: fattorizziamo solo la parte delle curvature.
     % QR della matrice impilata evita di formare A'*D*A: vicino al contatto
@@ -278,7 +277,7 @@ function geometry = makeResult(q,mesh,spanX,p,machineX,machineY,lowerRoll,radius
         'Machine_X',machineX,'Machine_Y',machineY,'Active',active, ...
         'Contact_X',contactX,'Contact_Y',contactY,'Contact_Slope',contactSlope, ...
         'Reaction',reaction,'Reaction_Moment',reactionMoment,'Minimum_Clearance',clearance, ...
-        'Converged',converged && all(clearance>=-3e-6), ...
+        'Converged',converged && all(clearance>=-contactToleranceMm()), ...
         'Residual',residual,'Iterations',iterations,'Release',release);
 end
 
@@ -310,7 +309,7 @@ function [height, slope, verified, completed, penetration, iterations] = ...
     verified = false;
     completed = false;
     penetration = 0;
-    tolerance = 1e-6; % mm, minima distanza ammessa al cerchio del centro lamiera
+    tolerance = contactToleranceMm(); % mm, minima distanza ammessa al cerchio
     for iterations = 1:25
         deltaX = upperX'-lowerX;
         deltaY = upperY'-lowerY;
