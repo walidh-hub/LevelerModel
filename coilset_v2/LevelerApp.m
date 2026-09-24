@@ -13,6 +13,7 @@ classdef LevelerApp < matlab.apps.AppBase
         Drop_AxisX, Edit_MinX, Edit_MaxX
         Drop_AxisY, Edit_MinY, Edit_MaxY
         Btn_Run, Btn_Simulate, Btn_LoadSheet, Btn_Pareto
+        Check_ShowParetoMarkers
         Btn_ShowStress, Btn_ShowHysteresis
         Lbl_SheetInfo, Lbl_Result
         Ax_Machine, Ax_Curvature, Ax_Plastic, Ax_StressMap, Ax_CurvMap
@@ -559,8 +560,13 @@ classdef LevelerApp < matlab.apps.AppBase
                 end
                 if ~isempty(r.ParetoIndices)
                     points = r.Points(r.ParetoIndices,:);
+                    markerVisibility = 'on';
+                    if ~app.Check_ShowParetoMarkers.Value
+                        markerVisibility = 'off';
+                    end
                     plot(ax,points(:,1),points(:,2),'wo','MarkerEdgeColor',[0 0.4 0], ...
-                        'MarkerFaceColor','w','MarkerSize',6,'HitTest','off');
+                        'MarkerFaceColor','w','MarkerSize',6,'Visible',markerVisibility, ...
+                        'Tag','OptimizationParetoMarkers','HitTest','off');
                 end
                 if ~isempty(selected)
                     plot(ax,selected(1),selected(2),'rp','MarkerFaceColor','r', ...
@@ -570,6 +576,19 @@ classdef LevelerApp < matlab.apps.AppBase
                 title(ax,label); hold(ax,'off');
                 xlim(ax,[min(r.X(:)) max(r.X(:))]); ylim(ax,[min(r.Y(:)) max(r.Y(:))]);
                 ax.ButtonDownFcn = @(~,event) app.onMapClick(event);
+            end
+        end
+
+        function toggleParetoMarkers(app)
+            markerVisibility = 'on';
+            if ~app.Check_ShowParetoMarkers.Value
+                markerVisibility = 'off';
+            end
+            for ax = [app.Ax_StressMap app.Ax_CurvMap]
+                markers = findall(ax,'Tag','OptimizationParetoMarkers');
+                if ~isempty(markers)
+                    set(markers,'Visible',markerVisibility);
+                end
             end
         end
 
@@ -725,9 +744,9 @@ classdef LevelerApp < matlab.apps.AppBase
             app.GridLayoutMain = uigridlayout(app.UIFigure,[1 2]);
             app.GridLayoutMain.ColumnWidth = {310,'1x'};
             app.LeftSidebar = uipanel(app.GridLayoutMain,'Title','Machine Controls');
-            sl = uigridlayout(app.LeftSidebar,[22 4]);
+            sl = uigridlayout(app.LeftSidebar,[23 4]);
             sl.ColumnWidth = {'1x','1x',48,48};
-            sl.RowHeight = [repmat({24},1,9),{118},repmat({27},1,8),{20,20,100,'1x'}];
+            sl.RowHeight = [repmat({24},1,9),{118},repmat({27},1,9),{20,20,100,'1x'}];
             sl.RowSpacing = 4; sl.Scrollable = 'on';
             labelAt('MACHINE',1,[1 4],true);
             app.Edit_N = numberAt('Rollers N:',2,11,[3 Inf]);
@@ -761,13 +780,18 @@ classdef LevelerApp < matlab.apps.AppBase
             app.Btn_Run.Enable = 'off';
             app.Btn_Pareto = buttonAt('OPEN PARETO FRONT',15,[1 4],@() app.openPareto());
             app.Btn_Pareto.Enable = 'off';
-            labelAt('DETAILS',16,[1 4],true);
-            app.Btn_ShowStress = buttonAt('Roll Stress',17,[1 4],@() app.openStressWindow());
-            app.Btn_ShowHysteresis = buttonAt('Hardening Cycle',18,[1 4],@() app.openHysteresisWindow());
+            app.Check_ShowParetoMarkers = uicheckbox(sl, ...
+                'Text','Show Pareto circles on maps','Value',true, ...
+                'ValueChangedFcn',@(~,~) app.toggleParetoMarkers());
+            app.Check_ShowParetoMarkers.Layout.Row = 16;
+            app.Check_ShowParetoMarkers.Layout.Column = [1 4];
+            labelAt('DETAILS',17,[1 4],true);
+            app.Btn_ShowStress = buttonAt('Roll Stress',18,[1 4],@() app.openStressWindow());
+            app.Btn_ShowHysteresis = buttonAt('Hardening Cycle',19,[1 4],@() app.openHysteresisWindow());
             app.Btn_ShowStress.Enable = 'off'; app.Btn_ShowHysteresis.Enable = 'off';
-            labelAt('X: above Rm.  O: other failure.',19,[1 4],false);
-            labelAt('Green circles: Pareto. Click a map to inspect.',20,[1 4],false);
-            app.Lbl_Result = labelAt('Run a simulation or optimize the intermeshes.',21,[1 4],false);
+            labelAt('X: above Rm.  O: other failure.',20,[1 4],false);
+            labelAt('Green circles: Pareto. Click a map to inspect.',21,[1 4],false);
+            app.Lbl_Result = labelAt('Run a simulation or optimize the intermeshes.',22,[1 4],false);
             app.Lbl_Result.WordWrap = 'on'; app.Lbl_Result.FontSize = 10;
 
             app.DashboardGrid = uigridlayout(app.GridLayoutMain,[1 2]);
