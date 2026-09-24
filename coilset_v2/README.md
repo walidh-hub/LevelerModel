@@ -58,8 +58,9 @@ il compromesso fra obiettivi viene scelto dall'utente.
 
 Il layout mantiene macchina, curvatura e plasticizzazione a sinistra, e le
 due mappe degli obiettivi a destra. I cerchi bianchi con bordo verde indicano
-campioni del Pareto; la X indica solo il superamento di `Rm`, mentre la O viola
-indica mancata convergenza o altri motivi di esclusione. I nodi non ancora
+campioni del Pareto; la X indica solo il superamento di `Rm`, il triangolo
+arancione indica mancata convergenza e la O viola gli altri motivi di
+esclusione. I nodi non ancora
 calcolati non hanno un simbolo di esclusione. La casella **Show Pareto circles
 on maps** nasconde o mostra i cerchi bianchi in entrambe le mappe senza
 modificare i risultati. Un clic sulle mappe seleziona il
