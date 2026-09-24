@@ -26,6 +26,11 @@ classdef LevelerApp < matlab.apps.AppBase
     properties (Access = private)
         IsRunning = false
         DetailWindows = gobjects(0)
+        StressWindow = gobjects(0)
+        HysteresisWindow = gobjects(0)
+        HysteresisAxes = gobjects(0)
+        HysteresisLabel = gobjects(0)
+        HysteresisSlider = gobjects(0)
         SessionMenu
     end
 
@@ -124,6 +129,7 @@ classdef LevelerApp < matlab.apps.AppBase
             app.Edit_I_in.Value = inlet;
             app.Edit_I_out.Value = outlet;
             app.drawDetailPlots();
+            app.refreshDetailWindows();
             if ~isempty(app.GridResults), app.drawObjectiveMaps([inlet outlet]); end
             initial = diagnoseInitialStress(p.Initial_Sigma,p.t,p.W);
             app.Lbl_Result.Text = sprintf(['IN %.4g / OUT %.4g mm\n' ...
@@ -470,6 +476,11 @@ classdef LevelerApp < matlab.apps.AppBase
             app.closePareto();
             delete(app.DetailWindows(isgraphics(app.DetailWindows)));
             app.DetailWindows = gobjects(0);
+            app.StressWindow = gobjects(0);
+            app.HysteresisWindow = gobjects(0);
+            app.HysteresisAxes = gobjects(0);
+            app.HysteresisLabel = gobjects(0);
+            app.HysteresisSlider = gobjects(0);
             app.GridResults = [];
             app.CurrentDetailData = [];
             app.Btn_Pareto.Enable = 'off';
@@ -669,10 +680,30 @@ classdef LevelerApp < matlab.apps.AppBase
 
         function openStressWindow(app)
             if isempty(app.CurrentDetailData), return; end
+            if isempty(app.StressWindow) || ~isgraphics(app.StressWindow)
+                app.StressWindow = uifigure('Name','Stress Analysis by Roller', ...
+                    'Position',[100 100 1100 650]);
+                app.DetailWindows(end+1) = app.StressWindow;
+            end
+            app.refreshStressWindow();
+        end
+
+        function refreshDetailWindows(app)
+            if ~isempty(app.StressWindow) && isgraphics(app.StressWindow)
+                app.refreshStressWindow();
+            end
+            if ~isempty(app.HysteresisWindow) && isgraphics(app.HysteresisWindow)
+                app.refreshHysteresisWindow();
+            end
+        end
+
+        function refreshStressWindow(app)
             d = app.CurrentDetailData;
-            f = uifigure('Name','Stress Analysis by Roller','Position',[100 100 1100 650]);
-            app.DetailWindows(end+1) = f;
-            layout = tiledlayout(f,'flow','Padding','compact','TileSpacing','compact');
+            % Conserviamo la finestra; ricreiamo solo i grafici per gestire
+            % anche un diverso numero di rulli o uno spessore differente.
+            delete(app.StressWindow.Children);
+            layout = tiledlayout(app.StressWindow,'flow', ...
+                'Padding','compact','TileSpacing','compact');
             peaks = zeros(numel(d.z),d.p.N);
             for k = 1:d.p.N
                 [~,idx] = min(abs(d.x-d.Machine.Xc(k)));
@@ -696,31 +727,50 @@ classdef LevelerApp < matlab.apps.AppBase
 
         function openHysteresisWindow(app)
             if isempty(app.CurrentDetailData), return; end
-            d = app.CurrentDetailData;
-            f = uifigure('Name','Interactive Hysteresis Cycle','Position',[150 150 850 600]);
-            app.DetailWindows(end+1) = f;
-            gl = uigridlayout(f,[3 1]); gl.RowHeight = {'1x',24,60};
-            ax = uiaxes(gl);
-            label = uilabel(gl,'Text','Fiber position through thickness [mm]');
-            slider = uislider(gl,'Limits',[-d.p.t/2 d.p.t/2],'Value',d.p.t/2, ...
-                'ValueChangedFcn',@(source,~) drawFiber(source.Value));
-            drawFiber(slider.Value);
-            function drawFiber(z)
-                [~,index] = min(abs(d.z-z));
-                z = d.z(index);
-                strain = d.Axial_Strain_History-z*(d.Kappa-d.Initial_Kappa);
-                stress = d.Stress_History(:,index);
-                cla(ax); hold(ax,'on'); grid(ax,'on');
-                plot(ax,strain,stress,'b-','LineWidth',1.5);
-                for k = 1:d.p.N
-                    [~,peak] = min(abs(d.x-d.Machine.Xc(k)));
-                    plot(ax,strain(peak),stress(peak),'ro','MarkerFaceColor','r');
-                    text(ax,strain(peak),stress(peak),sprintf(' R%d',k));
-                end
-                title(ax,sprintf('Fiber history at z = %.3g mm',z));
-                xlabel(ax,'Strain increment from input state [-]'); ylabel(ax,'Stress [MPa]');
-                label.Text = sprintf('Fiber position: %.4g mm',z); hold(ax,'off');
+            if isempty(app.HysteresisWindow) || ~isgraphics(app.HysteresisWindow)
+                d = app.CurrentDetailData;
+                app.HysteresisWindow = uifigure('Name','Interactive Hysteresis Cycle', ...
+                    'Position',[150 150 850 600]);
+                app.DetailWindows(end+1) = app.HysteresisWindow;
+                gl = uigridlayout(app.HysteresisWindow,[3 1]);
+                gl.RowHeight = {'1x',24,60};
+                app.HysteresisAxes = uiaxes(gl);
+                app.HysteresisLabel = uilabel(gl, ...
+                    'Text','Fiber position through thickness [mm]');
+                app.HysteresisSlider = uislider(gl, ...
+                    'Limits',[-d.p.t/2 d.p.t/2],'Value',d.p.t/2, ...
+                    'ValueChangedFcn',@(~,~) app.drawHysteresisFiber());
             end
+            app.refreshHysteresisWindow();
+        end
+
+        function refreshHysteresisWindow(app)
+            halfThickness = app.CurrentDetailData.p.t/2;
+            slider = app.HysteresisSlider;
+            % Il valore scelto resta fisso finche' rientra nel nuovo spessore.
+            slider.Value = min(max(slider.Value,-halfThickness),halfThickness);
+            slider.Limits = [-halfThickness halfThickness];
+            app.drawHysteresisFiber();
+        end
+
+        function drawHysteresisFiber(app)
+            d = app.CurrentDetailData;
+            ax = app.HysteresisAxes;
+            [~,index] = min(abs(d.z-app.HysteresisSlider.Value));
+            z = d.z(index);
+            strain = d.Axial_Strain_History-z*(d.Kappa-d.Initial_Kappa);
+            stress = d.Stress_History(:,index);
+            cla(ax); hold(ax,'on'); grid(ax,'on');
+            plot(ax,strain,stress,'b-','LineWidth',1.5);
+            for k = 1:d.p.N
+                [~,peak] = min(abs(d.x-d.Machine.Xc(k)));
+                plot(ax,strain(peak),stress(peak),'ro','MarkerFaceColor','r');
+                text(ax,strain(peak),stress(peak),sprintf(' R%d',k));
+            end
+            title(ax,sprintf('Fiber history at z = %.3g mm',z));
+            xlabel(ax,'Strain increment from input state [-]'); ylabel(ax,'Stress [MPa]');
+            app.HysteresisLabel.Text = sprintf('Fiber position: %.4g mm',z);
+            hold(ax,'off');
         end
 
         function validateSavedResults(~, r, bounds)
