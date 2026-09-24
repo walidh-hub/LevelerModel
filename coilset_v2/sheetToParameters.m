@@ -27,6 +27,13 @@ p.Sy = Sheet.Mat.Sy;
 p.Rm = Sheet.Mat.Rm;
 p.H_iso = Sheet.Mat.H_iso;
 p.H_kin = Sheet.Mat.H_kin;
+if strcmp(Sheet.Mat.Model, 'Hollomon')
+    p.ModelType = 2;
+    p.K_hol = Sheet.Mat.K_hol;
+    p.n_hol = Sheet.Mat.n_hol;
+else
+    p.ModelType = 1;
+end
 p.K0 = Sheet.Defects.K0_Geo;
 p.Initial_Sigma = Sheet.State.Sigma_Res;
 p.Initial_Eps_Pl = Sheet.State.Eps_Pl_Final;

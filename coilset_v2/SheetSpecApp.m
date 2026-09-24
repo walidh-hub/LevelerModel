@@ -19,6 +19,9 @@ classdef SheetSpecApp < matlab.apps.AppBase
         Drop_Model
         Edit_Hiso
         Edit_Hkin
+        Edit_K_hol
+        Edit_n_hol
+        Lbl_MaterialNote
         Edit_K0_Min
         Edit_K0_Max
         Edit_K0_Val
@@ -70,8 +73,19 @@ classdef SheetSpecApp < matlab.apps.AppBase
             app.Edit_E.Value = Sheet.Mat.E;
             app.Edit_Sy.Value = Sheet.Mat.Sy;
             app.Edit_Rm.Value = Sheet.Mat.Rm;
+            app.Drop_Model.Value = Sheet.Mat.Model;
             app.Edit_Hiso.Value = Sheet.Mat.H_iso;
             app.Edit_Hkin.Value = Sheet.Mat.H_kin;
+            if isfield(Sheet.Mat, 'K_hol')
+                app.Edit_K_hol.Value = Sheet.Mat.K_hol;
+            else
+                app.Edit_K_hol.Value = 1000;
+            end
+            if isfield(Sheet.Mat, 'n_hol')
+                app.Edit_n_hol.Value = Sheet.Mat.n_hol;
+            else
+                app.Edit_n_hol.Value = 0.2;
+            end
             app.Edit_t.Value = Sheet.Geo.t;
             app.Edit_W.Value = Sheet.Geo.W;
             app.setSliderValue(Sheet.Defects.K0_Geo * 1000);
@@ -217,9 +231,20 @@ classdef SheetSpecApp < matlab.apps.AppBase
         function Sheet = readControls(app, generateProfile)
             % Si parte dallo stato caricato, conservando SEMPRE q e alpha.
             Sheet = app.ReferenceSheet;
+            model = app.Drop_Model.Value;
+            linearIsotropic = app.Edit_Hiso.Value;
+            if strcmp(model, 'Hollomon')
+                % H_iso belongs to the linear branch only. In the Hollomon
+                % branch isotropic hardening comes from K_hol and n_hol.
+                linearIsotropic = 0;
+            end
             Sheet.Mat = struct('E', app.Edit_E.Value, 'Sy', app.Edit_Sy.Value, ...
-                'Rm', app.Edit_Rm.Value, 'Model', 'Linear', ...
-                'H_iso', app.Edit_Hiso.Value, 'H_kin', app.Edit_Hkin.Value);
+                'Rm', app.Edit_Rm.Value, 'Model', model, ...
+                'H_iso', linearIsotropic, 'H_kin', app.Edit_Hkin.Value);
+            if strcmp(model, 'Hollomon')
+                Sheet.Mat.K_hol = app.Edit_K_hol.Value;
+                Sheet.Mat.n_hol = app.Edit_n_hol.Value;
+            end
             Sheet.Geo = struct('t', app.Edit_t.Value, 'W', app.Edit_W.Value);
             if app.Edit_K0_Val.Value ~= Sheet.Defects.K0_Geo * 1000
                 Sheet.Defects.K0_Geo = app.Edit_K0_Val.Value / 1000;
@@ -261,10 +286,10 @@ classdef SheetSpecApp < matlab.apps.AppBase
 
         function createComponents(app)
             app.ControlFigure = uifigure('Name', 'Sheet Spec - CONTROLS (Coilset)', ...
-                'Position', [40 60 960 850], 'Visible', 'off', ...
+                'Position', [40 60 960 900], 'Visible', 'off', ...
                 'CloseRequestFcn', @(~, ~) delete(app));
             app.GridControls = uigridlayout(app.ControlFigure, [2 2]);
-            app.GridControls.RowHeight = {340, '1x'};
+            app.GridControls.RowHeight = {390, '1x'};
             app.GridControls.ColumnWidth = {'1x', '1x'};
             app.GridControls.Padding = [12 12 12 12];
             app.GridControls.RowSpacing = 12;
@@ -272,9 +297,9 @@ classdef SheetSpecApp < matlab.apps.AppBase
 
             app.Pnl_Mat = uipanel(app.GridControls, 'Title', '1. Material & Metallurgy');
             app.Pnl_Mat.Layout.Row = 1; app.Pnl_Mat.Layout.Column = 1;
-            material = uigridlayout(app.Pnl_Mat, [9 2]);
+            material = uigridlayout(app.Pnl_Mat, [11 2]);
             material.ColumnWidth = {'1x', '1x'};
-            material.RowHeight = [repmat({25}, 1, 8), {'1x'}];
+            material.RowHeight = [repmat({25}, 1, 10), {'1x'}];
             material.RowSpacing = 7;
             app.Edit_E = app.numericField(material, 'E [MPa]', 210000, true);
             app.Edit_Sy = app.numericField(material, 'Yield Sy [MPa]', 300, true);
@@ -282,11 +307,18 @@ classdef SheetSpecApp < matlab.apps.AppBase
             app.Edit_t = app.numericField(material, 'Thickness [mm]', 6, true);
             app.Edit_W = app.numericField(material, 'Width [mm]', 1500, true);
             uilabel(material, 'Text', 'Hardening model');
-            app.Drop_Model = uidropdown(material, 'Items', {'Linear'}, 'Enable', 'off');
+            app.Drop_Model = uidropdown(material, ...
+                'Items', {'Linear', 'Hollomon (shifted / Swift)'}, ...
+                'ItemsData', {'Linear', 'Hollomon'}, ...
+                'ValueChangedFcn', @(~, ~) app.onInputChange());
             app.Edit_Hiso = app.numericField(material, 'H_iso [MPa]', 1000, false);
             app.Edit_Hkin = app.numericField(material, 'H_kin [MPa]', 2000, false);
-            note = uilabel(material, 'Text', 'H_iso = 0: kinematic; H_kin = 0: isotropic. Use the yield stress of the supplied material.', 'WordWrap', 'on');
-            note.Layout.Row = 9; note.Layout.Column = [1 2];
+            app.Edit_K_hol = app.numericField(material, 'Hollomon K [MPa]', 1000, true);
+            app.Edit_n_hol = app.numericField(material, 'Hollomon n [-]', 0.2, true);
+            app.Edit_n_hol.Limits = [0 1];
+            app.Edit_n_hol.LowerLimitInclusive = 'off';
+            app.Lbl_MaterialNote = uilabel(material, 'Text', '', 'WordWrap', 'on');
+            app.Lbl_MaterialNote.Layout.Row = 11; app.Lbl_MaterialNote.Layout.Column = [1 2];
 
             summary = uipanel(app.GridControls, 'Title', '2. Sheet data and equilibrium');
             summary.Layout.Row = 1; summary.Layout.Column = 2;
@@ -442,6 +474,17 @@ classdef SheetSpecApp < matlab.apps.AppBase
         end
 
         function updateControlState(app)
+            hollomon = strcmp(app.Drop_Model.Value, 'Hollomon');
+            app.Edit_Hiso.Enable = matlab.lang.OnOffSwitchState(~hollomon);
+            app.Edit_K_hol.Enable = matlab.lang.OnOffSwitchState(hollomon);
+            app.Edit_n_hol.Enable = matlab.lang.OnOffSwitchState(hollomon);
+            if hollomon
+                app.Lbl_MaterialNote.Text = ...
+                    'R = K*(eps0 + q)^n, eps0 = (Sy/K)^(1/n). H_kin adds linear kinematic hardening; H_iso is inactive.';
+            else
+                app.Lbl_MaterialNote.Text = ...
+                    'H_iso = 0: kinematic; H_kin = 0: isotropic. Use the yield stress of the supplied material.';
+            end
             loaded = strcmp(app.ReferenceSheet.Initial.Reference, 'legacy-loaded');
             app.Drop_Profile.Enable = matlab.lang.OnOffSwitchState(~loaded);
             parametric = loaded || strcmp(app.Drop_Profile.Value, 'legendre');
@@ -524,7 +567,16 @@ classdef SheetSpecApp < matlab.apps.AppBase
             if strcmp(choice, 'Reset memory'), app.resetMemory(); end
         end
         function updateMaterialPlot(app, material)
-            % Identico ritorno plastico lineare in trazione e inversione.
+            % Usa lo stesso ritorno plastico e la stessa superficie di
+            % snervamento del kernel, anche nel ramo Hollomon.
+            p = material;
+            if strcmp(p.Model, 'Hollomon')
+                p.ModelType = 2;
+                modelTitle = 'Shifted Hollomon (Swift) + linear kinematic hardening';
+            else
+                p.ModelType = 1;
+                modelTitle = 'Linear isotropic + kinematic hardening';
+            end
             strain = [linspace(0, 0.015, 100), linspace(0.015, -0.015, 200)];
             stress = zeros(size(strain));
             center = zeros(size(strain));
@@ -536,10 +588,10 @@ classdef SheetSpecApp < matlab.apps.AppBase
             for index = 1:numel(strain)
                 % Stessa legge del kernel, senza una seconda implementazione.
                 [sigma, alpha, plasticStrain] = linearMaterialStep( ...
-                    strain(index)-previousStrain, sigma, alpha, plasticStrain, material);
+                    strain(index)-previousStrain, sigma, alpha, plasticStrain, p);
                 stress(index) = sigma;
                 center(index) = alpha;
-                radius(index) = material.Sy + material.H_iso * plasticStrain;
+                radius(index) = hardeningRadius(plasticStrain, p);
                 previousStrain = strain(index);
             end
             cla(app.Ax_Mat);
@@ -554,7 +606,7 @@ classdef SheetSpecApp < matlab.apps.AppBase
                 'DisplayName', 'Stress');
             hold(app.Ax_Mat, 'off');
             grid(app.Ax_Mat, 'on');
-            title(app.Ax_Mat, 'Linear isotropic + kinematic hardening');
+            title(app.Ax_Mat, modelTitle);
             xlabel(app.Ax_Mat, 'Strain [%]');
             ylabel(app.Ax_Mat, 'Stress [MPa]');
             legend(app.Ax_Mat, 'Location', 'best');

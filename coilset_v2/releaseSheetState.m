@@ -12,7 +12,12 @@ if strcmp(Sheet.Initial.Reference, 'free')
     return;
 end
 p = struct('t', Sheet.Geo.t, 'E', Sheet.Mat.E, 'Sy', Sheet.Mat.Sy, ...
-    'H_iso', Sheet.Mat.H_iso, 'H_kin', Sheet.Mat.H_kin);
+    'H_iso', Sheet.Mat.H_iso, 'H_kin', Sheet.Mat.H_kin, 'ModelType', 1);
+if strcmp(Sheet.Mat.Model, 'Hollomon')
+    p.ModelType = 2;
+    p.K_hol = Sheet.Mat.K_hol;
+    p.n_hol = Sheet.Mat.n_hol;
+end
 [sigma, alpha, q, deltaKappa, epsilon0, converged, residual, iterations] = ...
     unloadSection(Sheet.State.Sigma_Res, Sheet.State.Alpha_Final, ...
     Sheet.State.Eps_Pl_Final, report.Initial.z, p);

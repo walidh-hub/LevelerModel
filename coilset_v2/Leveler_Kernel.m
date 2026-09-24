@@ -1,5 +1,5 @@
 function [Metrics, Data] = Leveler_Kernel(p)
-%LEVELER_KERNEL Spianatura longitudinale 2D con incrudimento misto lineare.
+%LEVELER_KERNEL Spianatura longitudinale 2D con incrudimento misto.
 % Unita': mm, MPa, curvatura firmata 1/mm; epsilon = epsilon0-z*Delta_kappa.
 %
 % solveRollerContact applica vincoli unilaterali sui cerchi: un intermesh

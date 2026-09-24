@@ -34,8 +34,34 @@ function p = validateLevelerParameters(p)
     if p.Rm < p.Sy
         error('Leveler:InvalidParameter', 'Rm deve essere maggiore o uguale a Sy.');
     end
-    if isfield(p, 'ModelType') && ~isequal(p.ModelType, 1)
-        error('Leveler:UnsupportedModel', 'Sono ammessi solo incrudimenti lineari (ModelType = 1).');
+    if ~isfield(p, 'ModelType'), p.ModelType = 1; end
+    if ~isnumeric(p.ModelType) || ~isreal(p.ModelType) || ...
+            ~isscalar(p.ModelType) || ~isfinite(p.ModelType) || ...
+            ~ismember(p.ModelType, [1 2])
+        error('Leveler:UnsupportedModel', ...
+            'ModelType deve essere 1 (Linear) o 2 (Hollomon).');
+    end
+    p.ModelType = double(p.ModelType);
+    if p.ModelType == 2
+        for name = {'K_hol', 'n_hol'}
+            field = name{1};
+            if ~isfield(p, field)
+                error('Leveler:MissingParameter', 'Parametro obbligatorio assente: %s.', field);
+            end
+            value = p.(field);
+            if ~isnumeric(value) || ~isreal(value) || ~isscalar(value) || ...
+                    ~isfinite(value) || value <= 0
+                error('Leveler:InvalidParameter', '%s deve essere positivo e finito.', field);
+            end
+            p.(field) = double(value);
+        end
+        if p.n_hol > 1
+            error('Leveler:InvalidParameter', 'n_hol deve essere minore o uguale a 1.');
+        end
+        if p.H_iso ~= 0
+            error('Leveler:InvalidParameter', ...
+                'H_iso deve essere 0 per il modello Hollomon.');
+        end
     end
 
     stateFields = {'Initial_Sigma','Initial_Alpha','Initial_Eps_Pl'};
@@ -61,9 +87,9 @@ function p = validateLevelerParameters(p)
             ~isscalar(p.Initial_Kappa) || ~isfinite(p.Initial_Kappa)
         error('Leveler:InvalidParameter', 'Initial_Kappa deve essere una curvatura reale finita [1/mm].');
     end
-    initialRadius = p.Sy + p.H_iso * p.Initial_Eps_Pl;
+    initialRadius = hardeningRadius(p.Initial_Eps_Pl, p);
     if any(abs(p.Initial_Sigma - p.Initial_Alpha) > initialRadius + 1e-8 * max(1, p.Sy))
         error('Leveler:InvalidInitialState', ...
-            'Lo stato iniziale supera la superficie di snervamento: |sigma-alpha| > Sy + H_iso*eps_pl.');
+            'Lo stato iniziale supera la superficie di snervamento del materiale.');
     end
 end

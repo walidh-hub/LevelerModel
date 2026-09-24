@@ -1,8 +1,8 @@
 # Leveler — versione coilset
 
 Questa cartella contiene una versione autonoma del software. Gli originali nella
-cartella superiore restano separati. Richiede MATLAB con `uifigure`; verificata
-con R2025b. Non richiede Optimization Toolbox, Global Optimization Toolbox o
+cartella superiore restano separati. Richiede MATLAB con `uifigure`; sviluppata
+per R2025b. Non richiede Optimization Toolbox, Global Optimization Toolbox o
 Statistics and Machine Learning Toolbox.
 
 ## Avvio
@@ -130,7 +130,8 @@ usate nei risultati correnti.
 - `solveRollerContact.m`: percorso elastico con ostacoli circolari, reazioni
   unilaterali e verifica della distanza minima lungo i tratti.
 - `SheetSpecApp.m`: preparazione della lamiera e anteprima longitudinale 2D.
-- `linearMaterialStep.m`: unico return mapping per incrudimenti lineari.
+- `linearMaterialStep.m`: return mapping condiviso per leggi lineare e di potenza.
+- `hardeningRadius.m`: raggio isotropo e tangente dei due modelli.
 - `validateLevelerParameters.m`: validazione degli ingressi del kernel.
 - `normalizeSheet.m`: validazione e conversione dei file `.sheet`.
 - `sheetToParameters.m`: unico mapping da lamiera/macchina ai parametri fisici.
@@ -149,17 +150,32 @@ usate nei risultati correnti.
 Per modificare la fisica intervenire nel kernel o nel passo costitutivo; per
 modificare la ricerca intervenire nell'ottimizzatore. I grafici non ricostruiscono
 una seconda soluzione: usano i dati restituiti dal kernel. Non sono presenti
-solutori trasversali, superfici 3D o leggi di incrudimento non lineari.
+solutori trasversali o superfici 3D.
 
 ## Materiale, unita e file
 
-Il modello ammette `H_iso >= 0` e `H_kin >= 0`: isotropo puro, cinematico puro,
-misto e perfettamente plastico. La legge uniaxiale e:
+Il modello lineare ammette `H_iso >= 0` e `H_kin >= 0`: isotropo puro,
+cinematico puro, misto e perfettamente plastico. La legge uniaxiale e:
 
 ```text
 f = |sigma - alpha| - (Sy + H_iso * eps_pl_cumulata)
 delta_lambda = max(f_trial, 0) / (E + H_iso + H_kin)
 ```
+
+Il modello selezionabile **Hollomon (shifted / Swift)** usa la legge di potenza
+isotropa seguente, con `K_hol > 0`, `0 < n_hol <= 1` e `H_iso = 0`:
+
+```text
+eps0 = (Sy / K_hol)^(1 / n_hol)
+R(eps_pl) = K_hol * (eps0 + eps_pl)^n_hol
+f = |sigma - alpha| - R(eps_pl)
+```
+
+Lo spostamento `eps0` mantiene `R(0) = Sy`; e' quindi la forma traslata
+della legge di Hollomon, spesso chiamata Swift. `H_kin` puo' aggiungere
+incrudimento cinematico lineare. Il moltiplicatore plastico viene risolto
+numericamente a ogni incremento; lo scarico usa la stessa legge. Per `n_hol=1`
+il ramo isotropo equivale a quello lineare con `H_iso=K_hol`.
 
 Il kernel lavora in **mm, MPa e 1/mm**. L'interfaccia mostra le curvature in
 **1/m**, moltiplicando per 1000. Gli obiettivi sono:
@@ -172,7 +188,8 @@ curvatura = abs(kappa_finale) * 1000                [1/m]
 Il file `.sheet` e un file MAT contenente la variabile `Sheet`:
 
 ```matlab
-Sheet.Mat     % E, Sy, Rm, Model='Linear', H_iso, H_kin
+Sheet.Mat     % E, Sy, Rm, Model='Linear' o 'Hollomon', H_iso, H_kin
+              % Per Hollomon: K_hol [MPa], n_hol [-]
 Sheet.Geo     % t, W [mm]
 Sheet.Defects % K0_Geo libero [1/mm], Sig_Long derivato [MPa]
 Sheet.State   % Sigma_Res, Alpha_Final, Eps_Pl_Final: 51x1
@@ -191,7 +208,7 @@ modo vale uno sulla faccia superiore. I modi vengono equilibrati con la stessa
 quadratura `trapz` usata dal kernel. P2 e P4 sono simmetrici, P3 antisimmetrico;
 sono forme ipotizzate, non preset quantitativi di laminazione a caldo/freddo.
 Il coilset libero resta indipendente dal profilo. Una funzione non lineare
-nello spessore e compatibile con incrudimenti materiali lineari.
+nello spessore e compatibile con entrambe le leggi di incrudimento.
 
 L'importazione CSV/TXT usa le intestazioni obbligatorie `z_mm` e `sigma_MPa`, con
 coordinate crescenti, uniche e comprendenti le due facce `-t/2` e `+t/2`.
@@ -222,8 +239,9 @@ di conversione con i valori prima/dopo; nessun vecchio file viene sovrascritto
 automaticamente e nessun valore superficiale viene reinterpretato come P2.
 
 I vecchi file lineari sono accettati (`P1` viene convertito in `H_iso`);
-se `Rm` manca viene usato `1.5*Sy`, come nella versione precedente. Modelli
-non lineari e difetti trasversali attivi vengono rifiutati con un messaggio.
+se `Rm` manca viene usato `1.5*Sy`, come nella versione precedente. La sola
+legge non lineare supportata e' Hollomon traslata; altri modelli materiali e
+difetti trasversali attivi vengono rifiutati con un messaggio.
 I vecchi campi trasversali nulli vengono rimossi. Non avvengono conversioni
 silenziose di leggi materiali o difetti attivi.
 
@@ -252,7 +270,7 @@ l'interferenza della sola traiettoria libera non esclude piu il campione.
 `Metrics.Contact_Feasible` indica la compatibilita geometrica del percorso.
 
 Resta un modello sequenziale: la geometria usa la rigidezza elastica e il
-materiale segue poi la storia di curvatura con incrudimento lineare e scarico
+materiale segue poi la storia di curvatura con la legge scelta e scarico
 libero. La plasticita non aggiorna la rigidezza del problema di contatto.
 Le reazioni restituite descrivono questo problema geometrico elastico e non
 sono una previsione validata delle forze reali di spianatura. Il materiale

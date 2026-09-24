@@ -264,8 +264,11 @@ classdef LevelerApp < matlab.apps.AppBase
                 app.validateSavedResults(s.Results, s.Bounds);
                 expected = validateLevelerParameters(sheetToParameters(sheet, s.Machine));
                 actualBase = validateLevelerParameters(s.Results.Base);
-                fields = {'N','P','R','t','W','E','Sy','H_iso','H_kin','K0','Rm', ...
+                fields = {'N','P','R','t','W','E','Sy','H_iso','H_kin','K0','Rm','ModelType', ...
                           'Initial_Sigma','Initial_Alpha','Initial_Eps_Pl','Initial_Kappa'};
+                if expected.ModelType == 2
+                    fields = [fields, {'K_hol','n_hol'}];
+                end
                 for k = 1:numel(fields)
                     name = fields{k};
                     assert(isequal(expected.(name), actualBase.(name)), ...

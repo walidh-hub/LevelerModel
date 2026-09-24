@@ -27,11 +27,12 @@ material = inputSheet.Mat;
 requireField(material, 'Model', 'Mat');
 if ~(ischar(material.Model) && isrow(material.Model)) && ...
         ~(isstring(material.Model) && isscalar(material.Model))
-    error('Coilset:InvalidSheet', 'Mat.Model deve essere il testo Linear.');
+    error('Coilset:InvalidSheet', 'Mat.Model deve essere il testo Linear o Hollomon.');
 end
-if ~strcmpi(strtrim(string(material.Model)), "Linear")
+model = strtrim(string(material.Model));
+if ~strcmpi(model, "Linear") && ~strcmpi(model, "Hollomon")
     error('Coilset:UnsupportedModel', ...
-        'Sono supportati solo incrudimenti lineari isotropi e cinematici.');
+        'Sono supportati solo gli incrudimenti Linear e Hollomon.');
 end
 
 Sheet.Mat.E = scalarField(material, 'E', 'positive', 'Mat');
@@ -41,14 +42,28 @@ Sheet.Mat.Rm = scalarField(material, 'Rm', 'positive', 'Mat');
 if Sheet.Mat.Rm < Sheet.Mat.Sy
     error('Coilset:InvalidSheet', 'Mat.Rm deve essere maggiore o uguale a Mat.Sy.');
 end
-Sheet.Mat.Model = 'Linear';
-% P1 era il nome generico del modulo isotropo nei file della prima versione.
-if ~isfield(material, 'H_iso')
-    requireField(material, 'P1', 'Mat (oppure H_iso)');
-    material.H_iso = material.P1;
+if strcmpi(model, "Linear")
+    Sheet.Mat.Model = 'Linear';
+    % P1 era il nome generico del modulo isotropo nei file della prima versione.
+    if ~isfield(material, 'H_iso')
+        requireField(material, 'P1', 'Mat (oppure H_iso)');
+        material.H_iso = material.P1;
+    end
+    Sheet.Mat.H_iso = scalarField(material, 'H_iso', 'nonnegative', 'Mat');
+else
+    Sheet.Mat.Model = 'Hollomon';
+    Sheet.Mat.K_hol = scalarField(material, 'K_hol', 'positive', 'Mat');
+    Sheet.Mat.n_hol = scalarField(material, 'n_hol', 'positive', 'Mat');
+    if Sheet.Mat.n_hol > 1
+        error('Coilset:InvalidSheet', 'Mat.n_hol deve essere minore o uguale a 1.');
+    end
+    % La parte isotropa e' definita da K_hol e n_hol: H_iso non si somma.
+    if isfield(material, 'H_iso') && scalarField(material, 'H_iso', 'nonnegative', 'Mat') ~= 0
+        error('Coilset:InvalidSheet', 'Mat.H_iso deve essere 0 quando Mat.Model e'' Hollomon.');
+    end
+    Sheet.Mat.H_iso = 0;
 end
 if ~isfield(material, 'H_kin'), material.H_kin = 0; end
-Sheet.Mat.H_iso = scalarField(material, 'H_iso', 'nonnegative', 'Mat');
 Sheet.Mat.H_kin = scalarField(material, 'H_kin', 'nonnegative', 'Mat');
 Sheet.Geo.t = scalarField(inputSheet.Geo, 't', 'positive', 'Geo');
 Sheet.Geo.W = scalarField(inputSheet.Geo, 'W', 'positive', 'Geo');
@@ -150,12 +165,18 @@ end
 Sheet.Defects.Sig_Long = Sheet.State.Sigma_Res(end);
 % Non esportiamo uno stato che il primo incremento del kernel dovrebbe
 % correggere senza una deformazione imposta. Il limite include la memoria.
-yieldRadius = Sheet.Mat.Sy + Sheet.Mat.H_iso * Sheet.State.Eps_Pl_Final;
+hardening = struct('Sy', Sheet.Mat.Sy, 'H_iso', Sheet.Mat.H_iso, 'ModelType', 1);
+if strcmp(Sheet.Mat.Model, 'Hollomon')
+    hardening.ModelType = 2;
+    hardening.K_hol = Sheet.Mat.K_hol;
+    hardening.n_hol = Sheet.Mat.n_hol;
+end
+yieldRadius = hardeningRadius(Sheet.State.Eps_Pl_Final, hardening);
 relativeStress = abs(Sheet.State.Sigma_Res - Sheet.State.Alpha_Final);
 tolerance = 1e-8 * max(1, Sheet.Mat.Sy);
 if any(relativeStress > yieldRadius + tolerance)
     error('Coilset:InvalidSheet', ...
-        'Lo stato iniziale supera lo snervamento: |sigma-alpha| > Sy + H_iso*eps_pl.');
+        'Lo stato iniziale supera lo snervamento: |sigma-alpha| e'' oltre il raggio di snervamento.');
 end
 diagnostics = diagnoseInitialStress(Sheet.State.Sigma_Res, Sheet.Geo.t, Sheet.Geo.W);
 if strcmp(Sheet.Initial.Reference, 'free') && ~diagnostics.IsBalanced
