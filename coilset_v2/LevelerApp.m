@@ -523,6 +523,16 @@ classdef LevelerApp < matlab.apps.AppBase
 
         function drawObjectiveMaps(app, selected)
             r = app.GridResults;
+            % Solo i nodi gia valutati hanno un motivo di esclusione.
+            evaluated = min([numel(r.Fail), numel(r.Status), r.GridEvaluationCount]);
+            stressLimit = false(size(r.Fail));
+            otherFailure = false(size(r.Fail));
+            failed = r.Fail(1:evaluated);
+            failed = failed(:);
+            aboveRm = strcmp(r.Status(1:evaluated),'stress_limit');
+            aboveRm = aboveRm(:);
+            stressLimit(1:evaluated) = failed & aboveRm;
+            otherFailure(1:evaluated) = failed & ~aboveRm;
             drawMap(app.Ax_StressMap,r.S,'Residual stress RMS [MPa]');
             drawMap(app.Ax_CurvMap,abs(r.C)*1000,'Final |curvature| [1/m]');
             function drawMap(ax, values, label)
@@ -538,8 +548,14 @@ classdef LevelerApp < matlab.apps.AppBase
                     colorbar(ax); colormap(ax,'parula');
                 end
                 plot(ax,r.X(:),r.Y(:),'k.','MarkerSize',4,'HitTest','off');
-                if any(r.Fail(:))
-                    plot(ax,r.X(r.Fail),r.Y(r.Fail),'kx','MarkerSize',7,'HitTest','off');
+                if any(stressLimit(:))
+                    plot(ax,r.X(stressLimit),r.Y(stressLimit),'kx','MarkerSize',7, ...
+                        'Tag','OptimizationStressLimit','HitTest','off');
+                end
+                if any(otherFailure(:))
+                    plot(ax,r.X(otherFailure),r.Y(otherFailure),'o', ...
+                        'Color',[0.65 0 0.65],'MarkerSize',7,'LineWidth',1.3, ...
+                        'Tag','OptimizationOtherFailure','HitTest','off');
                 end
                 if ~isempty(r.ParetoIndices)
                     points = r.Points(r.ParetoIndices,:);
@@ -749,8 +765,8 @@ classdef LevelerApp < matlab.apps.AppBase
             app.Btn_ShowStress = buttonAt('Roll Stress',17,[1 4],@() app.openStressWindow());
             app.Btn_ShowHysteresis = buttonAt('Hardening Cycle',18,[1 4],@() app.openHysteresisWindow());
             app.Btn_ShowStress.Enable = 'off'; app.Btn_ShowHysteresis.Enable = 'off';
-            labelAt('Maps: circles = Pareto; crosses = excluded.',19,[1 4],false);
-            labelAt('Click a map to inspect an evaluated point.',20,[1 4],false);
+            labelAt('X: above Rm.  O: other failure.',19,[1 4],false);
+            labelAt('Green circles: Pareto. Click a map to inspect.',20,[1 4],false);
             app.Lbl_Result = labelAt('Run a simulation or optimize the intermeshes.',21,[1 4],false);
             app.Lbl_Result.WordWrap = 'on'; app.Lbl_Result.FontSize = 10;
 

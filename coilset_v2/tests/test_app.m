@@ -99,6 +99,53 @@ verifyEqual(testCase,app.Btn_Run.Enable,matlab.lang.OnOffSwitchState.on);
 clear cleanup;
 end
 
+function testObjectiveMapFailureMarkers(testCase)
+app = LevelerApp('off'); cleanup = onCleanup(@() delete(app));
+app.setSheet(normalizeSheet());
+app.Edit_MinX.Value = 0; app.Edit_MaxX.Value = 1;
+app.Edit_MinY.Value = 0; app.Edit_MaxY.Value = 1;
+options = struct('GridSize',3,'RefinementRounds',0,'MaxEvaluations',9, ...
+    'KernelFcn',@markerKernel,'ProgressFcn',@(~) true);
+result = app.runOptimization(options);
+verifyEqual(testCase,result.Status{2},'stress_limit');
+verifyTrue(testCase,all(result.Fail(:)));
+verifyMapMarkers(testCase,app,result,1,8);
+options.ProgressFcn = @(state) state.EvaluationCount < 3;
+result = app.runOptimization(options);
+verifyTrue(testCase,result.Cancelled);
+verifyEqual(testCase,result.GridEvaluationCount,3);
+verifyMapMarkers(testCase,app,result,1,2);
+clear cleanup;
+end
+
+function verifyMapMarkers(testCase,app,result,expectedX,expectedO)
+for ax = [app.Ax_StressMap app.Ax_CurvMap]
+    x = findall(ax,'Tag','OptimizationStressLimit');
+    o = findall(ax,'Tag','OptimizationOtherFailure');
+    verifyNumElements(testCase,x,1);
+    verifyNumElements(testCase,o,1);
+    verifyNumElements(testCase,x.XData,expectedX);
+    verifyNumElements(testCase,o.XData,expectedO);
+    verifyEqual(testCase,[x.XData(:) x.YData(:)],result.Points(2,:));
+    expectedOther = setdiff(1:result.GridEvaluationCount,2);
+    verifyEqual(testCase,[o.XData(:) o.YData(:)],result.Points(expectedOther,:));
+end
+end
+
+function metrics = markerKernel(p)
+metrics = struct('Residual_Stress_RMS',10,'Curvature',0.001, ...
+    'Max_Total_Stress',100,'Converged',false);
+if p.I_in == 0 && p.I_out == 0.5
+    metrics.Converged = true;
+    metrics.Max_Total_Stress = p.Rm + 1;
+elseif p.I_in == 0 && p.I_out == 0
+    % La mancata convergenza resta la causa principale anche se il picco e alto.
+    metrics.Max_Total_Stress = p.Rm + 1;
+elseif p.I_in == 0 && p.I_out == 1
+    error('Leveler:TestFailure','Errore intenzionale per verificare la O.');
+end
+end
+
 function testSuiteAndDetailWindows(testCase)
 suite = LevelerSuite('off'); cleanupSuite = onCleanup(@() delete(suite));
 verifyEqual(testCase,suite.BtnGen.Text,'1. SHEET GENERATOR');

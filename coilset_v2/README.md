@@ -57,8 +57,10 @@ La scelta iniziale mostrata nel simulatore e l'estremo con RMS minima;
 il compromesso fra obiettivi viene scelto dall'utente.
 
 Il layout mantiene macchina, curvatura e plasticizzazione a sinistra, e le
-due mappe degli obiettivi a destra. I cerchi sulle mappe indicano campioni del
-Pareto; le croci indicano punti esclusi. Un clic sulle mappe seleziona il
+due mappe degli obiettivi a destra. I cerchi bianchi con bordo verde indicano
+campioni del Pareto; la X indica solo il superamento di `Rm`, mentre la O viola
+indica mancata convergenza o altri motivi di esclusione. I nodi non ancora
+calcolati non hanno un simbolo di esclusione. Un clic sulle mappe seleziona il
 campione ammissibile piu vicino. **Roll Stress** e **Hardening Cycle** aprono
 i dettagli. Il menu **Session** salva e riapre input e risultati della v2.
 **Export exit sheet...** esporta una nuova lamiera con curvatura, tensioni e
