@@ -707,18 +707,16 @@ classdef LevelerApp < matlab.apps.AppBase
             delete(app.StressWindow.Children);
             layout = tiledlayout(app.StressWindow,'flow', ...
                 'Padding','compact','TileSpacing','compact');
-            peaks = zeros(numel(d.z),d.p.N);
-            for k = 1:d.p.N
-                [~,idx] = min(abs(d.x-d.Machine.Xc(k)));
-                peaks(:,k) = d.Stress_History(idx,:)';
-            end
-            limit = max(10,1.1*max(abs([peaks(:);d.Roll_Residuals(:);d.Sigma_Res(:)])));
+            % Il kernel campiona tutti e tre i dati del rullo nello stesso
+            % punto: contatto effettivo, oppure centro se non e' attivo.
+            loadedStress = d.Roll_Loaded_Stress;
+            limit = max(10,1.1*max(abs([loadedStress(:);d.Roll_Residuals(:);d.Sigma_Res(:)])));
             for k = 1:d.p.N
                 ax = nexttile(layout); hold(ax,'on'); grid(ax,'on');
-                plot(ax,peaks(:,k),d.z,'--','Color',[0.5 0.5 0.5]);
+                plot(ax,loadedStress(:,k),d.z,'--','Color',[0.5 0.5 0.5]);
                 plot(ax,d.Roll_Residuals(:,k),d.z,'b.-');
                 yielded = d.Yield_Rolls(:,k)>0;
-                plot(ax,peaks(yielded,k),d.z(yielded),'r.');
+                plot(ax,loadedStress(yielded,k),d.z(yielded),'r.');
                 xline(ax,0,'k-'); xlim(ax,[-limit limit]);
                 title(ax,sprintf('Roller %d',k)); xlabel(ax,'Stress [MPa]'); ylabel(ax,'z [mm]');
             end

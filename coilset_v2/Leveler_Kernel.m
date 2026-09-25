@@ -130,12 +130,14 @@ function [Metrics, Data] = Leveler_Kernel(p)
             'Moment',momentHistory(mask),'Curvature',geometry.Kappa(mask), ...
             'Slope',geometry.Slope(mask),'Deflection',geometry.Y(mask));
     end
+    rollLoadedStress = zeros(51,p.N);
     rollResiduals = zeros(51,p.N); yieldRolls = false(51,p.N);
     rollUnloadConverged = false(1,p.N);
     for roll = 1:p.N
         position = geometry.Machine_X(roll);
         if geometry.Active(roll), position = geometry.Contact_X(roll); end
         [~,index] = min(abs(geometry.X-position));
+        rollLoadedStress(:,roll) = stressHistory(index,:)';
         [rollResiduals(:,roll),~,~,~,~,rollUnloadConverged(roll)] = unloadSection( ...
             stressHistory(index,:)',alphaHistory(index,:)',plasticHistory(index,:)',z,p);
         yieldRolls(:,roll) = yieldHistory(index,:)';
@@ -152,6 +154,7 @@ function [Metrics, Data] = Leveler_Kernel(p)
     Data.Sigma_Res = residualStress;
     Data.z = z;
     Data.Stress_History = stressHistory;
+    Data.Roll_Loaded_Stress = rollLoadedStress;
     Data.Roll_Residuals = rollResiduals;
     Data.Yield_Rolls = yieldRolls;
     Data.Roll_Unload_Converged = rollUnloadConverged;
