@@ -4,7 +4,7 @@
 % Modificare i valori qui sotto per riprodurre una specifica configurazione.
 % Tutte le lunghezze sono in mm; K0 e' la curvatura libera iniziale in 1/mm.
 
-N = 7;                 % Numero totale di rulli, dispari; il primo e' inferiore.
+N = 5;                 % Numero totale di rulli, dispari; il primo e' inferiore.
 P = 90;                % Passo orizzontale fra rulli consecutivi.
 R = 50;                % Raggio fisico di ciascun rullo; diametro D = 2*R.
 t = 6;                 % Spessore della lamiera.
@@ -49,8 +49,9 @@ if ~geometry.Converged
         'Il contatto non converge per i parametri selezionati.');
 end
 
+pageWidthCm = 18;
 fig = figure('Color', 'w', 'Units', 'centimeters', ...
-    'Position', [2 2 24 8], 'Visible', 'on');
+    'Position', [2 2 pageWidthCm 8], 'Visible', 'on');
 ax = axes(fig, 'Position', [0.025 0.06 0.95 0.87]);
 hold(ax, 'on');
 axis(ax, 'equal');
@@ -83,13 +84,13 @@ active = geometry.Active;
 plot(ax, geometry.Contact_X(active), geometry.Contact_Y(active), '.', ...
     'Color', [0.78 0.08 0.08], 'MarkerSize', 11);
 
-% Diametro D disegnato all'interno di un rullo superiore centrale.
-upperIndex = 2*floor((N+1)/4);
-diameterX = xRoll(upperIndex);
-rollTop = yRoll(upperIndex) + R;
-rollBottom = yRoll(upperIndex) - R;
+% Diametro D disegnato all'interno del rullo centrale.
+centerIndex = (N+1)/2;
+diameterX = xRoll(centerIndex);
+rollTop = yRoll(centerIndex) + R;
+rollBottom = yRoll(centerIndex) - R;
 drawDimension(ax, [diameterX rollBottom], [diameterX rollTop], dimensionColor, 5);
-text(ax, diameterX, yRoll(upperIndex), 'D', ...
+text(ax, diameterX, yRoll(centerIndex), 'D', ...
     'HorizontalAlignment', 'center', 'VerticalAlignment', 'middle', ...
     'BackgroundColor', [0.88 0.89 0.90], 'Margin', 2, ...
     'FontSize', 18, 'Color', dimensionColor);
@@ -137,7 +138,7 @@ pdfFile = fullfile(outputDir, 'machine_geometry_paper.pdf');
 % print conserva l'intera pagina impostata, evitando il ritaglio automatico
 % di exportgraphics attorno agli oggetti piu' esterni.
 set(fig, 'PaperUnits', 'centimeters', 'PaperPositionMode', 'manual', ...
-    'PaperPosition', [0 0 24 8], 'PaperSize', [24 8]);
+    'PaperPosition', [0 0 pageWidthCm 8], 'PaperSize', [pageWidthCm 8]);
 print(fig, pngFile, '-dpng', '-r1200');
 print(fig, svgFile, '-dsvg', '-painters');
 print(fig, pdfFile, '-dpdf', '-painters');
