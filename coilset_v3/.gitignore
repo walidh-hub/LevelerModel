@@ -1,0 +1,4 @@
+*.log
+tests/output/
+figures/output/
+logs/
