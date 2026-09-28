@@ -21,6 +21,11 @@ function result = optimizeIntermesh(base, bounds, options)
 % options.GradientDifferenceStep   1e-3: perturbazione per le derivate
 % options.ProgressFcn      @(state) true per proseguire, false per annullare
 % options.KernelFcn         @Leveler_Kernel; sostituibile nei test
+% options.PointStartFcn     @(index,p,phase) chiamata prima del kernel
+% options.PointEndFcn       @(index,p,status,message,metrics) dopo il kernel
+% options.EventFcn          @(event) eventi delle fasi e del gradiente
+% options.SnapshotFcn       @(result) risultati completi dei punti gia' calcolati
+%                          (iniziale vuoto, ogni nuova valutazione, finale)
 %
 % X,Y,S,C,Fail descrivono solo la griglia iniziale. C mantiene il segno
 % e l'unita' 1/mm del kernel. Points e Objectives conservano anche tutti
@@ -60,20 +65,39 @@ end
 gradientSettings = gradientOptions(options);
 progressFcn = option(options, 'ProgressFcn', []);
 kernelFcn = option(options, 'KernelFcn', @Leveler_Kernel);
+pointStartFcn = option(options, 'PointStartFcn', []);
+pointEndFcn = option(options, 'PointEndFcn', []);
+eventFcn = option(options, 'EventFcn', []);
+snapshotFcn = option(options, 'SnapshotFcn', []);
 if ~isempty(progressFcn) && ~isa(progressFcn, 'function_handle')
     error('Leveler:InvalidCallback', 'ProgressFcn deve essere una funzione.');
 end
 if ~isa(kernelFcn, 'function_handle')
     error('Leveler:InvalidKernel', 'KernelFcn deve essere una funzione.');
 end
+if ~isempty(snapshotFcn) && ~isa(snapshotFcn, 'function_handle')
+    error('Leveler:InvalidCallback', 'SnapshotFcn deve essere una funzione.');
+end
+for callback = {pointStartFcn,pointEndFcn,eventFcn}
+    if ~isempty(callback{1}) && ~isa(callback{1},'function_handle')
+        error('Leveler:InvalidCallback','Le callback del log devono essere funzioni.');
+    end
+end
 
 lower = double(bounds(:, 1)');
 span = double((bounds(:, 2) - bounds(:, 1))');
-[X, Y] = meshgrid(linspace(bounds(1, 1), bounds(1, 2), gridSize(1)), ...
-    linspace(bounds(2, 1), bounds(2, 2), gridSize(2)));
-S = nan(size(X));
-C = nan(size(X));
-Fail = true(size(X));
+savedOptions = struct('GridSize', gridSize, 'RefinementRounds', rounds, ...
+    'MaxEvaluations', maxCalls);
+names = fieldnames(gradientSettings);
+for k = 1:numel(names)
+    savedOptions.(names{k}) = gradientSettings.(names{k});
+end
+resultTemplate = emptyIntermeshResult(base, bounds, savedOptions);
+X = resultTemplate.X;
+Y = resultTemplate.Y;
+S = resultTemplate.S;
+C = resultTemplate.C;
+Fail = resultTemplate.Fail;
 points = nan(maxCalls, 2);
 normalizedPoints = nan(maxCalls, 2);
 objectives = nan(maxCalls, 2);
@@ -83,6 +107,7 @@ feasible = false(maxCalls, 1);
 status = repmat({''}, maxCalls, 1);
 messages = repmat({''}, maxCalls, 1);
 count = 0;
+completedCount = 0;
 gridCount = 0;
 roundNumber = 0;
 gradientRun = 0;
@@ -90,7 +115,13 @@ gradientIteration = 0;
 gradientLimit = 0;
 cancelled = false;
 startTime = tic;
+currentPhase = 'grid';
+gradient = resultTemplate.Gradient;
+gradientStart = [];
 
+try
+emitEvent(struct('Type','phase_start','Phase','grid'));
+publishSnapshot('running', true, currentPhase);
 reportProgress('grid');
 for k = 1:numel(X)
     if cancelled, break; end
@@ -99,19 +130,19 @@ for k = 1:numel(X)
     C(k) = signedCurvature(count);
     Fail(k) = ~feasible(count);
     gridCount = gridCount + 1;
+    publishSnapshot('running', true, currentPhase);
     reportProgress('grid');
 end
+emitEvent(struct('Type','phase_end','Phase','grid','EvaluationCount',count));
 
 %% Gradiente semplice: tre costi scalari, con scale fisse dalla griglia.
 % Le valutazioni delle derivate e della ricerca del passo entrano nel Pareto
 % e nel budget esattamente come le altre simulazioni. Non c'e' un fallback
 % a tentativi: se la discesa si blocca viene registrato il motivo di arresto.
-gradient = struct('Enabled',gradientSettings.GradientEnabled, ...
-    'EvaluationCount',0,'ObjectiveOffset',[0 0],'ObjectiveScale',[1 1], ...
-    'Runs',struct('Weight',{},'StartIndex',{},'FinalIndex',{},'Iterations',{}, ...
-        'StopReason',{},'InitialCost',{},'FinalCost',{},'FinalStep',{},'EvaluationCount',{}));
 gradientStart = count;
 if gradientSettings.GradientEnabled && ~cancelled && any(feasible(1:count))
+    currentPhase = 'gradient';
+    emitEvent(struct('Type','phase_start','Phase','gradient'));
     gridValues = objectives(feasible(1:count),:);
     offset = min(gridValues,[],1);
     scale = max(gridValues,[],1)-offset;
@@ -137,10 +168,15 @@ if gradientSettings.GradientEnabled && ~cancelled && any(feasible(1:count))
         runStart = count;
         run = refineIntermeshGradient(seed,normalizedPoints(seed,:), ...
             objectives(seed,:),weights(gradientRun,:),offset,scale, ...
-            gradientSettings,@evaluateGradient);
+            gradientSettings,@evaluateGradient,@emitEvent);
         run.EvaluationCount = count-runStart;
         gradient.Runs(end+1,1) = run;
+        emitEvent(struct('Type','gradient_stop','Phase','gradient', ...
+            'GradientRun',gradientRun,'StopReason',run.StopReason, ...
+            'FinalIndex',run.FinalIndex,'Iterations',run.Iterations));
     end
+    emitEvent(struct('Type','phase_end','Phase','gradient', ...
+        'EvaluationCount',count-gradientStart));
 end
 gradient.EvaluationCount = count-gradientStart;
 
@@ -149,6 +185,9 @@ gradient.EvaluationCount = count-gradientStart;
 directions = [1 0; -1 0; 0 1; 0 -1; 1 1; 1 -1; -1 1; -1 -1];
 for roundNumber = 1:rounds
     if cancelled || count >= maxCalls, break; end
+    currentPhase = 'refinement';
+    emitEvent(struct('Type','phase_start','Phase','refinement', ...
+        'Round',roundNumber));
     front = find(paretoMask(objectives(1:count, :), feasible(1:count)));
     if isempty(front), break; end
     [~, order] = sortrows(objectives(front, :), [1 2]);
@@ -170,12 +209,15 @@ for roundNumber = 1:rounds
                 continue;
             end
             evaluate(lower + u .* span);
+            publishSnapshot('running', true, currentPhase);
             reportProgress('refinement');
         end
         if cancelled || count >= maxCalls || count - roundStart >= roundBudget
             break;
         end
     end
+    emitEvent(struct('Type','phase_end','Phase','refinement', ...
+        'Round',roundNumber,'EvaluationCount',count-roundStart));
 end
 
 front = find(paretoMask(objectives(1:count, :), feasible(1:count)));
@@ -192,41 +234,20 @@ elseif count >= maxCalls && (rounds > 0 || gradientSettings.GradientEnabled)
 else
     stopReason = 'completed';
 end
-result = struct();
-result.X = X;
-result.Y = Y;
-result.S = S;
-result.C = C;
-result.Fail = Fail;
-result.Base = base;
-result.Bounds = bounds;
-result.FieldX = 'I_in';
-result.FieldY = 'I_out';
-result.Points = points(1:count, :);
-result.Objectives = objectives(1:count, :);
-result.SignedCurvature = signedCurvature(1:count);
-result.PeakStress = peakStress(1:count);
-result.Feasible = feasible(1:count);
-result.ParetoIndices = front;
-result.Status = status(1:count);
-result.Messages = messages(1:count);
-result.Cancelled = cancelled;
-result.EvaluationCount = count;
-result.GridEvaluationCount = gridCount;
-result.ElapsedSeconds = toc(startTime);
-result.StopReason = stopReason;
-result.Options = struct('GridSize', gridSize, 'RefinementRounds', rounds, ...
-    'MaxEvaluations', maxCalls);
-names = fieldnames(gradientSettings);
-for k = 1:numel(names)
-    result.Options.(names{k}) = gradientSettings.(names{k});
-end
-result.Gradient = gradient;
-result.ObjectiveNames = {'Tensione residua RMS', '|Curvatura finale|'};
-result.ObjectiveUnits = {'MPa', '1/m'};
-result.Method = 'Griglia e affinamento locale; frontiera approssimata sui punti valutati';
-if gradientSettings.GradientEnabled
-    result.Method = 'Griglia, gradiente proiettato e giri Pareto opzionali; frontiera campionata';
+result = makeSnapshot(stopReason, false, 'finished');
+emitEvent(struct('Type','optimization_end','StopReason',stopReason, ...
+    'EvaluationCount',count,'ParetoCount',numel(front)));
+if ~isempty(snapshotFcn), snapshotFcn(result); end
+catch exception
+    % Non pubblicare il punto interrotto prima della conclusione del kernel
+    % o del suo log. Un errore dell'interfaccia continua a essere propagato.
+    count = completedCount;
+    try
+        publishSnapshot('error', false, 'error');
+    catch
+        % Un secondo errore della callback non deve nascondere il primo.
+    end
+    rethrow(exception);
 end
 
     function [index,values,valid,reason] = evaluateGradient(u,iteration)
@@ -243,6 +264,7 @@ end
             end
             evaluate(lower+u.*span);
             index = count;
+            publishSnapshot('running', true, currentPhase);
         else
             index = cached;
         end
@@ -261,6 +283,8 @@ end
         p = base;
         p.I_in = point(1);
         p.I_out = point(2);
+        metrics = struct();
+        if ~isempty(pointStartFcn), pointStartFcn(count,p,currentPhase); end
         try
             metrics = kernelFcn(p);
             if ~isstruct(metrics) || ~isscalar(metrics)
@@ -306,6 +330,9 @@ end
                 messages{count} = char(string(metrics.FailureReason));
             end
         catch exception
+            if startsWith(exception.identifier,'Leveler:Log')
+                rethrow(exception);
+            end
             feasible(count) = false;
             if strcmp(exception.identifier, 'Leveler:InvalidMetrics')
                 status{count} = 'invalid_metrics';
@@ -314,6 +341,52 @@ end
             end
             messages{count} = exception.message;
         end
+        if ~isempty(pointEndFcn)
+            pointEndFcn(count,p,status{count},messages{count},metrics);
+        end
+        completedCount = count;
+    end
+
+    function snapshot = makeSnapshot(reason, partial, phase)
+        % Copia solo dati gia' disponibili: nessun calcolo fisico aggiuntivo.
+        snapshot = resultTemplate;
+        snapshot.S = S;
+        snapshot.C = C;
+        snapshot.Fail = Fail;
+        snapshot.Points = points(1:count, :);
+        snapshot.Objectives = objectives(1:count, :);
+        snapshot.SignedCurvature = signedCurvature(1:count);
+        snapshot.PeakStress = peakStress(1:count);
+        snapshot.Feasible = feasible(1:count);
+        currentFront = find(paretoMask(snapshot.Objectives, snapshot.Feasible));
+        if ~isempty(currentFront)
+            [~, currentOrder] = sortrows(snapshot.Objectives(currentFront, :), [1 2]);
+            currentFront = currentFront(currentOrder);
+        end
+        snapshot.ParetoIndices = currentFront;
+        snapshot.Status = status(1:count);
+        snapshot.Messages = messages(1:count);
+        snapshot.Cancelled = cancelled;
+        snapshot.EvaluationCount = count;
+        snapshot.GridEvaluationCount = gridCount;
+        snapshot.ElapsedSeconds = toc(startTime);
+        snapshot.StopReason = reason;
+        snapshot.Gradient = gradient;
+        if strcmp(currentPhase, 'gradient') && ~isempty(gradientStart)
+            snapshot.Gradient.EvaluationCount = count - gradientStart;
+        end
+        snapshot.IsPartial = partial;
+        snapshot.Phase = phase;
+    end
+
+    function publishSnapshot(reason, partial, phase)
+        if ~isempty(snapshotFcn)
+            snapshotFcn(makeSnapshot(reason, partial, phase));
+        end
+    end
+
+    function emitEvent(event)
+        if ~isempty(eventFcn), eventFcn(event); end
     end
 
     function reportProgress(phase)

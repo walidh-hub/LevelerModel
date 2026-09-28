@@ -52,6 +52,12 @@ classdef SheetSpecApp < matlab.apps.AppBase
         ReferenceSheet
     end
 
+    events
+        % Emesso anche quando i controlli sono invalidi: il ricevente deve
+        % leggere getSheet() e gestire l'errore, senza usare dati precedenti.
+        SheetChanged
+    end
+
     methods (Access = public)
         function app = SheetSpecApp(Sheet, visibility)
             if nargin < 1, Sheet = normalizeSheet(); end
@@ -219,6 +225,7 @@ classdef SheetSpecApp < matlab.apps.AppBase
                 app.Btn_Save.Enable = 'off';
                 valid = false;
             end
+            notify(app, 'SheetChanged');
         end
 
         function delete(app)

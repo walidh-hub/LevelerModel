@@ -114,6 +114,143 @@ verifyError(testCase, @() optimizeIntermesh(struct('Rm', 250), [0 1; 0 1], optio
     'Leveler:InvalidCallbackResult');
 end
 
+function testSnapshotsPublishOnlyCompletedGridPointsIncludingFailures(testCase)
+calls = 0;
+ended = 0;
+snapshots = {};
+base = struct('Rm', 250);
+bounds = [0 1; 0 1];
+options = settings(@countingKernel);
+options.RefinementRounds = 0;
+options.PointEndFcn = @recordEnd;
+options.SnapshotFcn = @recordSnapshot;
+empty = emptyIntermeshResult(base, bounds, options);
+verifyEqual(testCase, calls, 0);
+verifyEmpty(testCase, empty.Points);
+verifySize(testCase, empty.Points, [0 2]);
+verifyTrue(testCase, empty.IsPartial);
+verifyEqual(testCase, empty.Phase, 'waiting');
+result = optimizeIntermesh(base, bounds, options);
+verifyEqual(testCase, calls, result.EvaluationCount);
+verifyEqual(testCase, numel(snapshots), calls + 2);
+verifyEqual(testCase, cellfun(@(s) s.EvaluationCount, snapshots), [0 1:9 9]);
+verifyEqual(testCase, sort(fieldnames(empty)), sort(fieldnames(result)));
+verifyEqual(testCase, snapshots{end}, result);
+verifyFalse(testCase, snapshots{end}.IsPartial);
+verifyEqual(testCase, snapshots{end}.StopReason, 'completed');
+verifyEqual(testCase, snapshots{3}.Status{2}, 'stress_limit');
+verifyEqual(testCase, snapshots{5}.Status{4}, 'kernel_error');
+
+    function metrics = countingKernel(p)
+        calls = calls + 1;
+        metrics = failureKernel(p);
+    end
+
+    function recordEnd(index, ~, ~, ~, ~)
+        ended = index;
+    end
+
+    function recordSnapshot(snapshot)
+        % La pubblicazione avviene dopo il log del punto e dopo la griglia.
+        verifyEqual(testCase, snapshot.EvaluationCount, calls);
+        verifyEqual(testCase, snapshot.EvaluationCount, ended);
+        verifyEqual(testCase, snapshot.GridEvaluationCount, calls);
+        verifySize(testCase, snapshot.Objectives, [calls 2]);
+        flatStress = snapshot.S(:);
+        flatCurvature = snapshot.C(:);
+        flatFailure = snapshot.Fail(:);
+        verifyEqual(testCase, flatStress(1:calls), snapshot.Objectives(:, 1));
+        verifyEqual(testCase, flatCurvature(1:calls), snapshot.SignedCurvature);
+        verifyEqual(testCase, flatFailure(1:calls), ~snapshot.Feasible);
+        verifyTrue(testCase, all(isnan(snapshot.S(calls+1:end))));
+        verifyTrue(testCase, all(snapshot.Fail(calls+1:end)));
+        verifyEqual(testCase, sort(snapshot.ParetoIndices), ...
+            find(paretoMask(snapshot.Objectives, snapshot.Feasible)));
+        if snapshot.IsPartial
+            verifyEqual(testCase, snapshot.StopReason, 'running');
+            verifyEqual(testCase, snapshot.Phase, 'grid');
+        end
+        snapshots{end+1} = snapshot;
+    end
+end
+
+function testSnapshotsFollowNewGradientAndRefinementCallsWithoutReevaluation(testCase)
+calls = 0;
+snapshots = {};
+options = settings(@countingKernel);
+options.GradientEnabled = true;
+options.GradientMaxIterations = 1;
+options.RefinementRounds = 1;
+options.MaxEvaluations = 80;
+options.SnapshotFcn = @recordSnapshot;
+result = optimizeIntermesh(struct('Rm', 250), [0 1; 0 1], options);
+verifyEqual(testCase, calls, result.EvaluationCount);
+verifyEqual(testCase, numel(snapshots), calls + 2);
+verifyEqual(testCase, cellfun(@(s) s.EvaluationCount, snapshots), ...
+    [0 1:calls calls]);
+phases = cellfun(@(s) s.Phase, snapshots, 'UniformOutput', false);
+verifyTrue(testCase, any(strcmp(phases, 'gradient')));
+verifyTrue(testCase, any(strcmp(phases, 'refinement')));
+verifyGreaterThan(testCase, result.Gradient.EvaluationCount, 0);
+verifyEqual(testCase, snapshots{end}, result);
+verifyEqual(testCase, size(unique(result.Points, 'rows'), 1), calls);
+
+    function metrics = countingKernel(p)
+        calls = calls + 1;
+        metrics = syntheticKernel(p);
+    end
+
+    function recordSnapshot(snapshot)
+        verifyEqual(testCase, snapshot.EvaluationCount, calls);
+        verifySize(testCase, snapshot.Points, [calls 2]);
+        verifyFalse(testCase, any(cellfun(@isempty, snapshot.Status)));
+        verifyEqual(testCase, sort(snapshot.ParetoIndices), ...
+            find(paretoMask(snapshot.Objectives, snapshot.Feasible)));
+        if calls > 9
+            verifyEqual(testCase, snapshot.GridEvaluationCount, 9);
+            verifyEqual(testCase, snapshot.S(:), snapshot.Objectives(1:9, 1));
+            if strcmp(snapshot.Phase, 'gradient')
+                verifyEqual(testCase, snapshot.Gradient.EvaluationCount, calls - 9);
+            end
+        end
+        snapshots{end+1} = snapshot;
+    end
+end
+
+function testSnapshotFinalCancellationAndErrorKeepCompletedPoints(testCase)
+snapshots = {};
+options = settings(@syntheticKernel);
+options.SnapshotFcn = @recordSnapshot;
+options.ProgressFcn = @(state) state.EvaluationCount < 2;
+cancelled = optimizeIntermesh(struct('Rm', 250), [0 1; 0 1], options);
+verifyEqual(testCase, snapshots{end}, cancelled);
+verifyFalse(testCase, snapshots{end}.IsPartial);
+verifyEqual(testCase, snapshots{end}.StopReason, 'cancelled');
+verifyEqual(testCase, snapshots{end}.EvaluationCount, 2);
+
+snapshots = {};
+options.ProgressFcn = [];
+options.PointStartFcn = @failBeforeSecondKernel;
+verifyError(testCase, @() optimizeIntermesh(struct('Rm', 250), [0 1; 0 1], options), ...
+    'Leveler:LogIntentionalFailure');
+verifyEqual(testCase, cellfun(@(s) s.EvaluationCount, snapshots), [0 1 1]);
+verifyFalse(testCase, snapshots{end}.IsPartial);
+verifyEqual(testCase, snapshots{end}.StopReason, 'error');
+verifyEqual(testCase, snapshots{end}.Phase, 'error');
+verifyEqual(testCase, snapshots{end}.GridEvaluationCount, 1);
+verifyEqual(testCase, snapshots{end}.Status, {'ok'});
+
+    function recordSnapshot(snapshot)
+        snapshots{end+1} = snapshot;
+    end
+
+    function failBeforeSecondKernel(index, ~, ~)
+        if index == 2
+            error('Leveler:LogIntentionalFailure', 'Errore intenzionale prima del kernel.');
+        end
+    end
+end
+
 function testExplorerLimitsSelectActualPointAndAllowInspection(testCase)
 assumeTrue(testCase, usejava('jvm'), 'Il test grafico richiede la JVM MATLAB.');
 options = settings(@syntheticKernel);

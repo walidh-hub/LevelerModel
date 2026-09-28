@@ -1,5 +1,5 @@
 function run = refineIntermeshGradient(startIndex, startPoint, startValues, ...
-        weight, offset, scale, settings, evaluate)
+        weight, offset, scale, settings, evaluate, eventFcn)
 %REFINEINTERMESHGRADIENT Una discesa a gradiente nel quadrato [0,1]^2.
 % Le coordinate sono frazioni degli intervalli IN/OUT, non millimetri.
 % Il costo e' la somma pesata degli obiettivi normalizzati con offset/scale
@@ -10,6 +10,8 @@ function run = refineIntermeshGradient(startIndex, startPoint, startValues, ...
 % Derivate numeriche centrali, oppure monolaterali vicino a un limite o a
 % un campione non ammissibile. Il passo viene dimezzato finche' il costo
 % diminuisce. Non viene eseguita una ricerca alternativa senza gradiente.
+
+if nargin < 9, eventFcn = []; end
 
 point = startPoint;
 cost = scalarCost(startValues);
@@ -28,12 +30,18 @@ for iteration = 1:settings.GradientMaxIterations
         plusCost = cost; minusCost = cost;
         plusOK = false; minusOK = false;
         if plus(axis) > point(axis)
-            [~,trialValues,plusOK,reason] = evaluate(plus,iteration);
+            [plusIndex,trialValues,plusOK,reason] = evaluate(plus,iteration);
+            emit(struct('Type','gradient_probe','Iteration',iteration, ...
+                'Axis',axis,'Side','plus','Point',plus,'Index',plusIndex, ...
+                'Feasible',plusOK));
             if ~isempty(reason), run.StopReason = reason; return; end
             if plusOK, plusCost = scalarCost(trialValues); end
         end
         if minus(axis) < point(axis)
-            [~,trialValues,minusOK,reason] = evaluate(minus,iteration);
+            [minusIndex,trialValues,minusOK,reason] = evaluate(minus,iteration);
+            emit(struct('Type','gradient_probe','Iteration',iteration, ...
+                'Axis',axis,'Side','minus','Point',minus,'Index',minusIndex, ...
+                'Feasible',minusOK));
             if ~isempty(reason), run.StopReason = reason; return; end
             if minusOK, minusCost = scalarCost(trialValues); end
         end
@@ -63,6 +71,8 @@ for iteration = 1:settings.GradientMaxIterations
         return;
     end
     direction = -gradient/magnitude;
+    emit(struct('Type','gradient_iteration','Iteration',iteration, ...
+        'Point',point,'Gradient',gradient,'Direction',direction,'Cost',cost));
     step = settings.GradientInitialStep;
     accepted = false;
     while step >= settings.GradientStepTolerance
@@ -72,8 +82,12 @@ for iteration = 1:settings.GradientMaxIterations
         if actualStep < settings.GradientStepTolerance, break; end
         [index,trialValues,valid,reason] = evaluate(candidate,iteration);
         if ~isempty(reason), run.StopReason = reason; return; end
+        candidateCost = NaN;
         if valid
             candidateCost = scalarCost(trialValues);
+            emit(struct('Type','gradient_trial','Iteration',iteration, ...
+                'Point',candidate,'Index',index,'Step',actualStep, ...
+                'Cost',candidateCost,'Accepted',candidateCost<cost));
             if candidateCost < cost
                 improvement = cost-candidateCost;
                 point = candidate;
@@ -83,6 +97,10 @@ for iteration = 1:settings.GradientMaxIterations
                 accepted = true;
                 break;
             end
+        else
+            emit(struct('Type','gradient_trial','Iteration',iteration, ...
+                'Point',candidate,'Index',index,'Step',actualStep, ...
+                'Cost',candidateCost,'Accepted',false));
         end
         step = step/2;
     end
@@ -97,5 +115,9 @@ end
 
     function value = scalarCost(objectives)
         value = sum(weight.*((objectives-offset)./scale));
+    end
+
+    function emit(event)
+        if ~isempty(eventFcn), eventFcn(event); end
     end
 end

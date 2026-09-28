@@ -1,4 +1,8 @@
-# Leveler — versione coilset
+# Leveler — versione coilset v2
+
+La v2 ottimizza tensione residua RMS e curvatura finale assoluta. Conserva
+incastri, Hollomon, log e viste Live. L'estensione con il lavoro plastico
+come terzo obiettivo si trova nella cartella separata `../coilset_v3`.
 
 Questa cartella contiene una versione autonoma del software. Gli originali nella
 cartella superiore restano separati. Richiede MATLAB con `uifigure`; sviluppata
@@ -31,8 +35,9 @@ app.setSheet(normalizeSheet());
 1. Nel generatore impostare materiale, spessore, larghezza e coilset libero.
    Scegliere un profilo residuo nullo, parametrico oppure importato; controllare
    grafico, RMS ed equilibrio. Dichiarare provenienza e memoria, poi salvare
-   il file `.sheet`.
-2. Nel simulatore caricare il file e impostare numero, passo e raggio dei rulli.
+   il file `.sheet` oppure usare il collegamento **Live**.
+2. Nel simulatore caricare il file o attivare **Live** e impostare numero,
+   passo, raggio dei rulli e lunghezze prima/dopo la macchina.
    **SIMULATE POINT** calcola gli intermesh scritti nei campi IN e OUT.
 3. Definire minimo e massimo di ciascun intermesh e premere **RUN OPTIMIZATION**.
    La griglia alimenta le due mappe. La spunta **Enable gradient refinement**
@@ -44,7 +49,8 @@ app.setSheet(normalizeSheet());
    la macchina e le mappe si aggiornano subito allo stesso campione.
    Un solo cerchio nero identifica la selezione corrente. Anche selezionando
    un campione sulle mappe principali si aggiorna la finestra Pareto.
-5. Attivare uno o entrambi i limiti massimi: la regione esclusa diventa grigia.
+5. Attivare i limiti massimi desiderati. Le soglie di RMS e curvatura oscurano
+   le regioni geometriche escluse.
    Un punto sulla soglia e ammesso. Si possono ispezionare anche i campioni
    oltre i limiti: il dettaglio li indica come esclusi e la macchina mostra
    comunque lo stesso punto. **Aggiorna vista macchina** ripete l'aggiornamento
@@ -62,7 +68,7 @@ campioni del Pareto; la X indica solo il superamento di `Rm`, il triangolo
 arancione indica mancata convergenza e la O viola gli altri motivi di
 esclusione. I nodi non ancora
 calcolati non hanno un simbolo di esclusione. La casella **Show Pareto circles
-on maps** nasconde o mostra i cerchi bianchi in entrambe le mappe senza
+on maps** nasconde o mostra i cerchi bianchi nelle due mappe senza
 modificare i risultati. Un clic sulle mappe seleziona il
 campione ammissibile piu vicino. **Roll Stress** e **Hardening Cycle** aprono
 i dettagli. Il menu **Session** salva e riapre input e risultati della v2.
@@ -70,11 +76,104 @@ i dettagli. Il menu **Session** salva e riapre input e risultati della v2.
 memoria plastica del punto ammissibile visualizzato. Le sessioni salvate con
 la precedente fisica vengono riaperte come soli input: mappe e Pareto devono
 essere ricalcolati.
+Le sessioni con formato 6 usano lo stesso modello incastrato e conservano
+mappe e Pareto a due obiettivi. Il formato 7 appartiene alla v3: una sessione
+salvata con tre obiettivi deve essere aperta da `coilset_v3`.
 
 Un calcolo annullato conserva i campioni gia valutati e lo dichiara a video.
 I punti con errore, mancata convergenza, risultati non finiti o tensione
 massima superiore a `Rm` sono esclusi dal Pareto. Questo confronto con `Rm`
 e un criterio di esclusione del modello, non una simulazione del danno.
+
+## Collegamento Live alla pagina Sheet
+
+La spunta **Live**, accanto a **Load Sheet**, legge direttamente le caselle
+di SheetSpecApp attraverso `getSheet()`, senza creare o caricare un file.
+Il pallino e verde quando la pagina e aperta e definisce una lamiera libera
+valida; e rosso con Live spento, pagina chiusa o input invalidi. Il tooltip
+e il riepilogo spiegano il motivo. In Live il pulsante di caricamento file
+e disabilitato.
+
+La Suite riusa una pagina Sheet e un simulatore, quindi la sorgente e
+esplicita anche quando altre finestre MATLAB sono aperte. Attivando Live
+dal simulatore autonomo si apre un editor con la lamiera corrente. Da script
+si puo invece collegare un editor gia aperto:
+
+```matlab
+sheetApp = SheetSpecApp;
+processApp = LevelerApp;
+processApp.ConnectLiveSheet(sheetApp);
+```
+
+Ogni modifica aggiorna il foglio corrente e invalida curve, mappe e Pareto
+precedenti. Non avvia calcoli: si usano sempre **SIMULATE POINT** o **RUN
+OPTIMIZATION**. Tensioni iniziali, memoria plastica e backstress seguono le
+stesse regole dell'esportazione `.sheet`; Live non azzera lo stato interno.
+Se il foglio non e valido, i comandi di calcolo sono bloccati.
+
+Un'ottimizzazione conserva una copia immutabile degli input iniziali.
+Le modifiche fatte nella pagina Sheet durante il run vengono applicate alla
+fine e rendono obsoleti i risultati appena calcolati. Spegnendo Live resta
+l'ultima copia valida; le modifiche successive dell'editor non la cambiano.
+Una sessione salva questa copia e si riapre con Live spento, senza dipendere
+dalla presenza della finestra originale.
+
+## Viste progressive durante il calcolo
+
+Con **Live** attivo, **OPEN PARETO FRONT**, **LOG DEL PUNTO**, **Roll Stress**
+e **Hardening Cycle** si possono aprire prima del run: mostrano uno stato di
+attesa, senza avviare il kernel. Le finestre restano aperte quando parte un
+nuovo calcolo o cambiano gli input; i dati precedenti vengono rimossi e gli
+stessi pannelli ricevono quelli nuovi.
+
+L'ottimizzatore pubblica una snapshot dopo ogni valutazione completata.
+Mappe e Pareto mostrano soltanto punti gia calcolati, con l'indicazione
+**risultati parziali** finche il run prosegue. Il log rende consultabile il
+punto appena concluso, comprese le iterazioni se acquisite secondo le
+impostazioni del log. Il progresso e una finestra normale: i pulsanti e le
+viste restano utilizzabili. Annullare conserva i punti gia calcolati.
+
+**Follow latest evaluated point** aggiorna la macchina, le tensioni per rullo
+e il ciclo materiale con l'ultimo punto convergente. Selezionare un campione
+nel Pareto o nelle mappe disattiva questa spunta e mantiene quel dettaglio;
+riattivarla riprende l'aggiornamento automatico. Il log ha una propria spunta
+**Segui ultimo punto**, cosi si possono ispezionare filtri e iterazioni di un
+punto mentre il run continua. Il ricalcolo diagnostico dal log e disponibile
+quando il run termina.
+
+Le viste automatiche riusano i dati del kernel appena eseguito, senza ulteriori
+valutazioni. Solo la selezione di un altro campione puo richiedere una
+simulazione per ricostruirne il dettaglio materiale; questo calcolo di
+visualizzazione resta distinto dal budget dell'ottimizzatore. I grafici
+riusano gli oggetti esistenti e accorpano gli aggiornamenti secondo il costo
+effettivo del rendering. Mappe e Pareto attendono **0.15--1 s** tra i frame;
+macchina, tensioni per rullo, ciclo materiale e log **0.75--2 s**, con orologi
+indipendenti. Il primo punto, una selezione manuale e il risultato finale
+vengono mostrati subito. Ogni risultato intermedio viene comunque conservato.
+Il campione visualizzato resta lo stesso nei campi IN/OUT, nella stella delle
+mappe e nella selezione del Pareto finche' il dettaglio successivo e' pronto.
+Gli intervalli sono attese tra i ridisegni: un kernel ancora in calcolo deve
+concludersi prima che il suo risultato possa essere pubblicato.
+Durante il run le mappe mostrano celle colorate con i campioni della griglia
+gia' calcolati; celle future ed escluse restano trasparenti. Al termine si
+ripristina la vista contour, quando i campioni disponibili lo permettono.
+La vista campionata evita di ricostruire
+le curve di livello a ogni aggiornamento, conservando gli stessi valori.
+Lo scarico per ciascun rullo viene calcolato dai suoi stati materiali salvati
+solo quando la vista **Roll Stress** ne ha bisogno. Il log carica le tabelle
+delle iterazioni soltanto nella scheda richiesta; durante il run il riepilogo
+e la curvatura usano i dati appena calcolati. Non si conserva una copia dell'intera storia
+materiale per ogni punto: restano l'ultimo dettaglio, quello selezionato,
+le metriche e gli array di curvatura.
+
+`tests/benchmark_live_rendering.m` misura separatamente kernel, ottimizzatore,
+vista principale e quattro viste aperte. Per una griglia di 64 punti usare
+`benchmark_live_rendering('tempi.mat',8)` dalla cartella della versione da
+misurare, dopo `addpath('tests')`. Il report indica il file `LevelerApp`
+effettivamente usato e controlla che le viste non cambino obiettivi o diagnosi.
+L'apertura delle finestre precede il timer; il rendering finale e incluso.
+`MainViewFrames` e `AllViewFrames` riportano anche a quali valutazioni sono
+stati pubblicati i grafici e il dettaglio, per confrontare la fluidita'.
 
 ## Gradiente opzionale
 
@@ -95,8 +194,9 @@ Per provare **soltanto griglia + gradiente**, attivarla e impostare
   tentativi il passo viene dimezzato; sotto questa soglia la discesa termina.
   Per un intervallo IN di 12 mm, 0.01% corrisponde a 0.0012 mm.
 
-Le tre ricerche minimizzano rispettivamente RMS, curvatura assoluta e la loro
-combinazione 50/50. Per ciascuna si parte dal migliore campione disponibile.
+Le tre ricerche minimizzano rispettivamente RMS, curvatura assoluta
+e il compromesso fra i due obiettivi a pesi uguali. Per ciascuna si
+parte dal migliore campione disponibile.
 Offset e scale degli obiettivi sono fissati dalla griglia iniziale ammissibile:
 si sottrae il minimo e si divide per l'intervallo osservato. Gli obiettivi
 costanti o quasi nulli usano una scala protetta per evitare di amplificare il
@@ -122,6 +222,67 @@ griglia, con i marcatori dei punti Pareto affinati. Parametri e risultati delle
 discese vengono salvati nella sessione; il dialogo ripropone le ultime opzioni
 usate nei risultati correnti.
 
+## Log dei calcoli
+
+Il log e inizialmente disattivato. Si configura con **LOG SETTINGS...** in
+**Simulation Settings** oppure con **Session > Logging settings...**; la seconda
+via vale anche per **SIMULATE POINT**, senza avviare un'ottimizzazione. La
+configurazione comprende cartella, livello, campionamento **Every N optimization
+evaluations**, limite per i dettagli e, nel livello `custom`, le categorie
+contatto, materiale, scarico e gradiente.
+
+- `results`: conserva input, esito e file MAT di ogni punto, oltre agli eventi
+  generali e agli errori nel registro; non salva le iterazioni numeriche.
+- `evaluations`: aggiunge al registro l'esito di ogni N-esima valutazione
+  dell'ottimizzazione; non salva le iterazioni numeriche.
+- `diagnostics`: aggiunge le iterazioni di contatto, return mapping e scarico
+  ai punti campionati. Le simulazioni manuali e i punti aperti dal Pareto sono
+  sempre dettagliati.
+- `full`: registra i dettagli di tutte le valutazioni; equivale a `Every N = 1`.
+- `custom`: usa il campionamento di `diagnostics`, con le categorie selezionate.
+
+**Every N** conta solo nuove chiamate al kernel durante l'ottimizzazione
+(per esempio, con `N = 10`: valutazioni 1, 11, 21, ...), non riusi dalla cache.
+Ogni simulazione manuale e registrata; errori e punti esclusi restano indicizzati
+anche se non campionati. La ricostruzione della vista macchina dopo il run e
+distinta dalle valutazioni dell'ottimizzatore. Quando il kernel completa il
+calcolo, il file del punto contiene anche gli array `X` e `Kappa` della strip.
+I passaggi del gradiente, se abilitati, sono eventi della ricerca e non seguono
+il campionamento **Every N** dei dettagli per punto.
+
+Dopo un calcolo, **LOG DEL PUNTO** apre una finestra con selezione del campione,
+riepilogo delle metriche, iterazioni di ricerca dei contatti e QP, passi di
+return mapping lineare o Hollomon e scarico, e grafico/tabella `x`-curvatura.
+Si possono filtrare ciclo di contatto, stazione e fibra, ispezionare i campi
+di ciascun evento ed esportare la curvatura in CSV o la traccia in MAT. Le
+tabelle di contatto e materiale danno una colonna a ogni valore scalare;
+selezionando una riga, gli array compaiono elemento per elemento con indice
+e unita. Il filtro per tipo di evento limita le colonne ai campi pertinenti.
+La finestra distingue **traccia originale** e **ricalcolo successivo**. Se il
+dettaglio non fu acquisito, **Ricalcola e acquisisci dettaglio** esegue un
+nuovo calcolo completo e confronta le metriche disponibili; non lo presenta
+come una registrazione retroattiva. Il visualizzatore resta utilizzabile anche
+se il log era disattivato, usando i risultati salvati e il ricalcolo esplicito.
+
+Ogni calcolo con log attivo crea una cartella univoca `leveler_...` contenente
+`input.mat` (ingressi), `events.jsonl` (indice leggibile), `manifest.mat` e
+`point_000001.mat`, ecc. (metriche, curvatura ed eventuali eventi dettagliati).
+**Maximum detailed trace [MB]** limita una stima della memoria degli eventi
+dettagliati dell'intero run, non la dimensione finale dei file: al limite
+compare `detail_truncated` e si fermano i dettagli successivi, mentre esiti e
+array di curvatura continuano a essere salvati quando disponibili. Il livello
+`full`, soprattutto con molte fibre e iterazioni, puo produrre file grandi.
+
+Il salvataggio della sessione (formato 6) conserva le opzioni e copia i file
+di log disponibili in una cartella `<nome_sessione>_logs` accanto al file MAT;
+spostare **entrambi** per riaprire le tracce su un altro computer. Se un file
+originale manca al momento del salvataggio, il suo dettaglio non diventa
+portabile. La cartella configurata per i *nuovi* log resta il percorso
+originale: dopo aver spostato la sessione, sceglierne una valida sul nuovo
+computer. Le sessioni delle versioni 2-5 recuperano gli input, con
+`L_before = L_after = P`, ma scartano mappe, punto calcolato e log del
+precedente modello a estremi liberi: occorre eseguire nuovamente il calcolo.
+
 ## Organizzazione del codice
 
 - `LevelerSuite.m`: sola presentazione e apertura delle due applicazioni.
@@ -146,6 +307,9 @@ usate nei risultati correnti.
   riduzione del passo; cache, budget e annullo sono gestiti dall'ottimizzatore.
 - `paretoMask.m`: dominanza fra obiettivi, indipendente dal modello fisico.
 - `ParetoExplorer.m`: selezione dei campioni e visualizzazione dei vincoli.
+- `normalizeLoggingOptions.m`: impostazioni e validazione del log.
+- `LevelerRunLogger.m`: file del run, eventi e tracce per punto.
+- `PointLogViewer.m`: consultazione, filtri ed esportazione delle tracce.
 
 Per modificare la fisica intervenire nel kernel o nel passo costitutivo; per
 modificare la ricerca intervenire nell'ottimizzatore. I grafici non ricostruiscono
@@ -252,9 +416,13 @@ inferiori restano fissi. Nessun rullo viene escluso in base al segno
 dell'intermesh. Il percorso cerca l'equilibrio di una trave elastica con
 curvatura naturale pari al coilset libero, vincolata unilateralmente dalle
 superfici dei rulli. Un rullo puo spingere la lamiera, ma non attirarla.
-Le estremita sono libere in quota e pendenza: le estensioni coprono almeno
-un passo e l'intero raggio di esclusione dei rulli estremi, senza imporre
-tavole di appiattimento.
+Le estremita del tracciato 2D sono incastrate alla quota nominale: quota e
+pendenza sono nulle a `x = -L_before` e a
+`x = (N-1)P + L_after`. Le due lunghezze sono parametri della macchina
+impostabili in LevelerApp e misurano la distanza longitudinale tra ciascun
+incastro e il centro del primo o dell'ultimo rullo. Nelle sessioni precedenti
+il loro valore iniziale e' un passo `P` per lato. Restano fisse durante
+l'ottimizzazione. Lo spostamento longitudinale non e' vincolato.
 
 La deformata e cubica per tratto, con controllo della distanza minima dai
 cerchi lungo l'intero tratto. Il raggio di esclusione comprende il
@@ -263,10 +431,11 @@ richiederebbero una reazione di trazione. I marcatori rossi sono collocati
 nei punti di contatto calcolati, anche quando non coincidono con il centro
 longitudinale del rullo.
 
-Se il percorso libero passa fra tutti i rulli, lo stato iniziale viene
-conservato. Se incontra un rullo, il calcolo cerca il percorso deviato:
-l'interferenza della sola traiettoria libera non esclude piu il campione.
-`Metrics.No_Contact` indica un passaggio libero;
+Anche quando nessun rullo tocca la lamiera, gli incastri possono piegarla:
+il percorso senza contatti e' il minimo elastico soggetto ai quattro vincoli
+terminali, non la parabola naturale traslata. Se incontra un rullo, il QP
+cerca il percorso deviato con vincoli unilaterali.
+`Metrics.No_Contact` indica solo l'assenza di contatti con i rulli;
 `Metrics.Contact_Feasible` indica la compatibilita geometrica del percorso.
 
 Resta un modello sequenziale: la geometria usa la rigidezza elastica e il
@@ -274,10 +443,14 @@ materiale segue poi la storia di curvatura con la legge scelta e scarico
 libero. La plasticita non aggiorna la rigidezza del problema di contatto.
 Le reazioni restituite descrivono questo problema geometrico elastico e non
 sono una previsione validata delle forze reali di spianatura. Il materiale
-viene scaricato all'ultimo contatto e la coda prosegue con la curvatura libera
-calcolata. Anche questa coda viene verificata rispetto a tutti i rulli;
-un'interferenza richiede un nuovo calcolo dei contatti, non l'accettazione
-di un percorso che attraversa un rullo.
+attraversa tutta la macchina fino al secondo incastro. Solo dopo l'uscita
+si scarica a forza e momento nulli per ottenere tensione residua e curvatura
+finale della lamiera libera. La curva disegnata nella macchina resta quella
+vincolata: non viene sovrascritta con la curvatura finale libera.
+La distanza dai rulli ammette `0.001 mm` di tolleranza geometrica. Il QP
+usa separatamente `1e-6` per il residuo KKT: una soglia KKT piu larga puo
+lasciare piccoli distacchi sui contatti deboli e classificarli erroneamente
+come rulli inattivi anche se il QP dichiara convergenza.
 Non sono modellati attrito, tiro assiale o deformazione dei rulli.
 
 Sono corretti alcuni problemi del kernel precedente, quindi **i risultati
@@ -333,8 +506,9 @@ addpath('tests');
 run_all_tests();
 ```
 
-`results.Points` contiene gli intermesh, `Objectives` i due obiettivi,
-`Feasible` la maschera di ammissibilita e `ParetoIndices` gli indici della
+`results.Points` contiene gli intermesh (N righe, due colonne), `Objectives`
+i due obiettivi (N righe, due colonne): RMS [MPa] e |curvatura| [1/m].
+`Feasible` e' la maschera di ammissibilita e `ParetoIndices` contiene gli indici della
 frontiera. `Status` e `Messages` spiegano le esclusioni. `X,Y,S,C,Fail` sono
 le mappe della griglia iniziale; **C mantiene segno e unita 1/mm**.
 `ProgressFcn(state)` puo restituire `false` per interrompere la ricerca.

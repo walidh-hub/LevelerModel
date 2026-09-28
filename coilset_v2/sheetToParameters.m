@@ -1,6 +1,7 @@
 function p = sheetToParameters(Sheet, machine)
 %SHEETTOPARAMETERS Unico collegamento fra file lamiera e Leveler_Kernel.
-%   machine contiene N, P, R, I_in e I_out; tutte le lunghezze sono in mm.
+%   machine contiene N, P, R, I_in e I_out; L_before e L_after sono opzionali.
+%   Tutte le lunghezze sono in mm.
 %   La validazione delle condizioni macchina resta nel kernel.
 Sheet = normalizeSheet(Sheet);
 if ~strcmp(Sheet.Initial.Reference, 'free')
@@ -19,6 +20,16 @@ for index = 1:numel(machineFields)
         error('Coilset:InvalidMachine', 'Manca il parametro macchina %s.', name);
     end
     p.(name) = machine.(name);
+end
+% Compatibilita' con gli script precedenti: se omesse, le estensioni
+% coincidono con un passo. Il kernel validara' comunque i valori espliciti.
+for name = {'L_before','L_after'}
+    field = name{1};
+    if isfield(machine,field)
+        p.(field) = machine.(field);
+    else
+        p.(field) = machine.P;
+    end
 end
 p.t = Sheet.Geo.t;
 p.W = Sheet.Geo.W;

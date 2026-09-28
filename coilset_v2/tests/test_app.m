@@ -79,11 +79,13 @@ Session.Results.Base.Initial_Kappa = sheet.Defects.K0_Geo+0.001;
 save(filename,'Session','-mat');
 verifyError(testCase,@() app2.loadSession(filename),'Leveler:SessionMismatch');
 verifyEqual(testCase,app2.GridResults.Objectives,result.Objectives);
-% Cambiare macchina deve eliminare risultati e finestra Pareto obsoleti.
+% Cambiare macchina invalida i dati, mantenendo aperta la finestra Pareto.
 app.Edit_P.Value = 100;
 app.Edit_P.ValueChangedFcn(app.Edit_P,[]);
 verifyEmpty(testCase,app.GridResults);
-verifyEmpty(testCase,app.ParetoWindow);
+verifyEqual(testCase,app.ParetoWindow,explorer);
+verifyEmpty(testCase,explorer.Result.Points);
+verifyEmpty(testCase,explorer.SelectedIndex);
 clear cleanup2 deleteFile cleanup;
 end
 
@@ -109,26 +111,34 @@ options = struct('GridSize',3,'RefinementRounds',0,'MaxEvaluations',9, ...
 result = app.runOptimization(options);
 verifyEqual(testCase,result.Status{2},'stress_limit');
 verifyTrue(testCase,all(result.Fail(:)));
-verifyMapMarkers(testCase,app,result,1,8);
+verifyMapMarkers(testCase,app,result,1,7,1);
 options.ProgressFcn = @(state) state.EvaluationCount < 3;
 result = app.runOptimization(options);
 verifyTrue(testCase,result.Cancelled);
 verifyEqual(testCase,result.GridEvaluationCount,3);
-verifyMapMarkers(testCase,app,result,1,2);
+verifyMapMarkers(testCase,app,result,1,1,1);
 clear cleanup;
 end
 
-function verifyMapMarkers(testCase,app,result,expectedX,expectedO)
+function verifyMapMarkers(testCase,app,result,expectedX,expectedNotConverged,expectedO)
 for ax = [app.Ax_StressMap app.Ax_CurvMap]
     x = findall(ax,'Tag','OptimizationStressLimit');
+    n = findall(ax,'Tag','OptimizationNotConverged');
     o = findall(ax,'Tag','OptimizationOtherFailure');
     verifyNumElements(testCase,x,1);
+    verifyNumElements(testCase,n,1);
     verifyNumElements(testCase,o,1);
     verifyNumElements(testCase,x.XData,expectedX);
+    verifyNumElements(testCase,n.XData,expectedNotConverged);
     verifyNumElements(testCase,o.XData,expectedO);
-    verifyEqual(testCase,[x.XData(:) x.YData(:)],result.Points(2,:));
-    expectedOther = setdiff(1:result.GridEvaluationCount,2);
-    verifyEqual(testCase,[o.XData(:) o.YData(:)],result.Points(expectedOther,:));
+    statuses = result.Status(1:result.GridEvaluationCount);
+    stressIndices = find(strcmp(statuses,'stress_limit'));
+    nonConvergedIndices = find(strcmp(statuses,'not_converged'));
+    otherIndices = setdiff(1:result.GridEvaluationCount, ...
+        [stressIndices(:);nonConvergedIndices(:)]);
+    verifyEqual(testCase,[x.XData(:) x.YData(:)],result.Points(stressIndices,:));
+    verifyEqual(testCase,[n.XData(:) n.YData(:)],result.Points(nonConvergedIndices,:));
+    verifyEqual(testCase,[o.XData(:) o.YData(:)],result.Points(otherIndices,:));
 end
 end
 
@@ -251,15 +261,31 @@ function testUnsimulatedSessionRoundtrip(testCase)
 app = LevelerApp('off'); cleanup = onCleanup(@() delete(app));
 app.setSheet(normalizeSheet());
 app.Edit_I_in.Value = 2; app.Edit_I_out.Value = 0.2;
+app.Edit_L_before.Value = 135; app.Edit_L_after.Value = 75;
 filename = [tempname '.mat']; deleteFile = onCleanup(@() delete(filename));
 app.saveSession(filename);
 app.selectIntermesh(0,0);
+app.Edit_L_before.Value = 90; app.Edit_L_after.Value = 90;
 app.loadSession(filename);
 verifyEmpty(testCase,app.CurrentDetailData);
 verifyEmpty(testCase,app.GridResults);
 verifyEqual(testCase,app.Edit_I_in.Value,2);
 verifyEqual(testCase,app.Edit_I_out.Value,0.2);
+verifyEqual(testCase,app.Edit_L_before.Value,135);
+verifyEqual(testCase,app.Edit_L_after.Value,75);
 clear deleteFile cleanup;
+end
+
+function testChangingClampLengthInvalidatesDisplayedPoint(testCase)
+app = LevelerApp('off'); cleanup = onCleanup(@() delete(app));
+app.setSheet(normalizeSheet());
+app.selectIntermesh(0,0);
+verifyNotEmpty(testCase,app.CurrentDetailData);
+app.Edit_L_after.Value = app.Edit_L_after.Value+25;
+app.Edit_L_after.ValueChangedFcn(app.Edit_L_after,[]);
+verifyEmpty(testCase,app.CurrentDetailData);
+verifyEqual(testCase,app.Edit_L_after.Value,115);
+clear cleanup;
 end
 
 function testOpenRollOptimizationKeepsInitialResiduals(testCase)
@@ -298,7 +324,7 @@ verifyLessThan(testCase,released.Defects.K0_Geo,current.Defects.K0_Geo);
 clear cleanup;
 end
 
-function testCurvedSheetWithNegativeIntermeshFindsRollContacts(testCase)
+function testClampedCurvedSheetCanStayClearWithNegativeIntermesh(testCase)
 app = LevelerApp('off'); cleanup = onCleanup(@() delete(app));
 sheet = normalizeSheet();
 sheet.State.Sigma_Res = initialStressProfile(sheet.Geo.t,[-100 0 0]);
@@ -310,11 +336,13 @@ result = app.runOptimization(struct('GridSize',2,'RefinementRounds',0, ...
     'MaxEvaluations',4,'ProgressFcn',@(~) true));
 verifyTrue(testCase,all(result.Feasible));
 verifyNotEmpty(testCase,result.ParetoIndices);
-% Il coilset urta i rulli anche con intermesh negativo: va trattato.
+% Con gli estremi incastrati la traiettoria puo' essere piana e restare
+% nel varco, pur partendo da una lamiera libera con coilset.
 app.selectIntermesh(-6,-2);
 verifyTrue(testCase,app.CurrentDetailData.Metrics.Feasible);
-verifyFalse(testCase,app.CurrentDetailData.Metrics.No_Contact);
-verifyTrue(testCase,any(app.CurrentDetailData.Machine.Active));
+verifyTrue(testCase,app.CurrentDetailData.Metrics.No_Contact);
+verifyFalse(testCase,any(app.CurrentDetailData.Machine.Active));
+verifyTrue(testCase,contains(app.Lbl_Result.Text,'No roll contact'));
 verifyFalse(testCase,contains(app.Lbl_Result.Text,'Excluded'));
 clear cleanup;
 end
@@ -325,15 +353,18 @@ app.setSheet(normalizeSheet()); app.selectIntermesh(0,0);
 filename = [tempname '.mat']; deleteFile = onCleanup(@() delete(filename));
 app.saveSession(filename);
 loaded = load(filename,'-mat');
-Session = loaded.Session;
-for previousVersion = [2 3]
+for previousVersion = [2 3 4 5]
+    Session = loaded.Session;
     Session.Version = previousVersion;
+    Session.Machine = rmfield(Session.Machine,{'L_before','L_after'});
     Session.Results = struct('UnusableOldResult',true);
     save(filename,'Session','-mat');
     app.loadSession(filename);
     verifyEmpty(testCase,app.GridResults);
     verifyEmpty(testCase,app.CurrentDetailData);
-    verifyTrue(testCase,contains(app.Lbl_Result.Text,'previous roller model'));
+    verifyEqual(testCase,app.Edit_L_before.Value,Session.Machine.P);
+    verifyEqual(testCase,app.Edit_L_after.Value,Session.Machine.P);
+    verifyTrue(testCase,contains(app.Lbl_Result.Text,'previous free-end model'));
 end
 clear deleteFile cleanup;
 end

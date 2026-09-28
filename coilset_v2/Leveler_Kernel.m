@@ -1,4 +1,4 @@
-function [Metrics, Data] = Leveler_Kernel(p)
+function [Metrics, Data] = Leveler_Kernel(p, trace, detailOptions)
 %LEVELER_KERNEL Spianatura longitudinale 2D con incrudimento misto.
 % Unita': mm, MPa, curvatura firmata 1/mm; epsilon = epsilon0-z*Delta_kappa.
 %
@@ -6,82 +6,114 @@ function [Metrics, Data] = Leveler_Kernel(p)
 % negativo non disattiva un rullo. La geometria minimizza energia elastica;
 % la storia elastoplastica viene integrata successivamente. Le reazioni
 % sono diagnostiche della geometria, non forze elastoplastiche validate.
-% Dopo l'ultimo contatto si scarica a forza/momento nulli. La coda libera
-% viene verificata contro tutti i rulli e, se interferisce, inclusa nella
-% successiva soluzione geometrica. Non si azzera mai la curvatura.
+% Il tracciato in macchina e' incastrato in quota e rotazione ai due capi.
+% Solo dopo l'uscita si calcola lo scarico a forza/momento nulli, che
+% definisce la curvatura finale libera usata dall'ottimizzatore.
+% detailOptions.RollStress=false rinvia il solo scarico indipendente delle
+% sezioni ai rulli. completeRollStressData(Data,p) lo completa dagli stati
+% salvati, senza ripetere geometria o storia materiale. Il default e' true.
 
+    if nargin < 2 || isempty(trace), trace = struct(); end
+    if nargin < 3 || isempty(detailOptions), detailOptions = struct(); end
+    if ~isstruct(detailOptions) || ~isscalar(detailOptions)
+        error('Leveler:InvalidDetailOptions', 'detailOptions deve essere una struttura scalare.');
+    end
+    computeRollStress = true;
+    if isfield(detailOptions,'RollStress')
+        value = detailOptions.RollStress;
+        if ~(islogical(value) || isnumeric(value)) || ~isreal(value) || ...
+                ~isscalar(value) || ~isfinite(value) || ~ismember(value,[0 1])
+            error('Leveler:InvalidDetailOptions', 'RollStress deve essere true oppure false.');
+        end
+        computeRollStress = logical(value);
+    end
+    record = [];
+    detailed = false;
+    traceContact = false;
+    traceMaterial = false;
+    traceUnloading = false;
+    if isfield(trace,'Record'), record = trace.Record; end
+    if isfield(trace,'Detailed'), detailed = logical(trace.Detailed); end
+    if isfield(trace,'Contact'), traceContact = logical(trace.Contact); end
+    if isfield(trace,'Material'), traceMaterial = logical(trace.Material); end
+    if isfield(trace,'Unloading'), traceUnloading = logical(trace.Unloading); end
     p = validateLevelerParameters(p);
     z = linspace(-p.t/2,p.t/2,51)';
     % L'interfaccia fornisce uno stato libero. Questo rilascio permette anche
     % chiamate dirette con uno stato legacy inizialmente vincolato.
+    initialTrace = [];
+    if detailed && traceUnloading, initialTrace = record; end
     [initialSigma,initialAlpha,initialPlastic,initialDeltaKappa,initialAxial, ...
-        initialConverged,initialResidual,initialIterations] = unloadSection( ...
-        p.Initial_Sigma,p.Initial_Alpha,p.Initial_Eps_Pl,z,p);
+        initialConverged,initialResidual,initialIterations,initialMaterialConverged] = unloadSection( ...
+        p.Initial_Sigma,p.Initial_Alpha,p.Initial_Eps_Pl,z,p,initialTrace, ...
+        struct('Stage','initial_release','Cycle',0,'Z',z));
     initialKappa = p.Initial_Kappa+initialDeltaKappa;
-    release = struct('X',inf,'Kappa',initialKappa);
-    contactConverged = false;
-    geometryIterations = 0;
-    for contactIteration = 1:16
-        geometry = solveRollerContact(p,initialKappa,release);
-        geometryIterations = geometryIterations+geometry.Iterations;
-        if any(geometry.Active)
-            lastContactX = max(geometry.Contact_X(geometry.Active));
-            [~,lastLoaded] = min(abs(geometry.X-lastContactX));
-        else
-            lastContactX = -inf;
-            lastLoaded = 0;
-        end
-        count = numel(geometry.X);
-        stressHistory = repmat(initialSigma',count,1);
-        alphaHistory = repmat(initialAlpha',count,1);
-        plasticHistory = repmat(initialPlastic',count,1);
-        yieldHistory = false(count,51);
-        sigma = initialSigma; alpha = initialAlpha; plastic = initialPlastic;
-        previousKappa = initialKappa;
-        for k = 1:lastLoaded
-            increment = -z*(geometry.Kappa(k)-previousKappa);
-            [sigma,alpha,plastic,yielded] = linearMaterialStep(increment,sigma,alpha,plastic,p);
-            stressHistory(k,:) = sigma';
-            alphaHistory(k,:) = alpha';
-            plasticHistory(k,:) = plastic';
-            yieldHistory(k,:) = yielded';
-            previousKappa = geometry.Kappa(k);
-        end
-        [residualStress,finalAlpha,finalPlastic,deltaKappa,axialStrain, ...
-            unloadConverged,unloadResidual,unloadIterations] = ...
-            unloadSection(sigma,alpha,plastic,z,p);
-        finalKappa = previousKappa+deltaKappa;
-        if lastLoaded > 0
-            [releasedGeometry,tailClear] = releaseTail(geometry,lastLoaded,finalKappa,p);
-        else
-            releasedGeometry = geometry;
-            tailClear = geometry.Converged;
-        end
-        if geometry.Converged && tailClear
-            geometry = releasedGeometry;
-            contactConverged = true;
-            break;
-        end
-        if ~geometry.Converged || lastLoaded==0, break; end
-        release = struct('X',lastContactX,'Kappa',finalKappa);
+    contactTrace = [];
+    if detailed && traceContact
+        contactTrace = @(event) recordCycle(event,1);
     end
-    freeIndices = lastLoaded+1:count;
-    stressHistory(freeIndices,:) = repmat(residualStress',numel(freeIndices),1);
-    alphaHistory(freeIndices,:) = repmat(finalAlpha',numel(freeIndices),1);
-    plasticHistory(freeIndices,:) = repmat(finalPlastic',numel(freeIndices),1);
+    geometry = solveRollerContact(p,initialKappa, ...
+        struct('X',inf,'Kappa',initialKappa),contactTrace);
+    contactConverged = geometry.Converged;
+    geometryIterations = geometry.Iterations;
+    contactIteration = 1;
+    count = numel(geometry.X);
+    stressHistory = repmat(initialSigma',count,1);
+    alphaHistory = repmat(initialAlpha',count,1);
+    plasticHistory = repmat(initialPlastic',count,1);
+    yieldHistory = false(count,51);
+    sigma = initialSigma; alpha = initialAlpha; plastic = initialPlastic;
+    previousKappa = initialKappa;
+    loadingMaterialConverged = true;
+    for k = 1:count
+        increment = -z*(geometry.Kappa(k)-previousKappa);
+        materialTrace = [];
+        if detailed && traceMaterial, materialTrace = record; end
+        [sigma,alpha,plastic,yielded,~,stepMaterialConverged] = linearMaterialStep( ...
+            increment,sigma,alpha,plastic,p,materialTrace, ...
+            struct('Stage','loading','Cycle',contactIteration, ...
+                'Station',k,'X',geometry.X(k),'Z',z, ...
+                'Kappa',geometry.Kappa(k)));
+        loadingMaterialConverged = loadingMaterialConverged && ...
+            all(stepMaterialConverged);
+        stressHistory(k,:) = sigma';
+        alphaHistory(k,:) = alpha';
+        plasticHistory(k,:) = plastic';
+        yieldHistory(k,:) = yielded';
+        previousKappa = geometry.Kappa(k);
+    end
+    unloadTrace = [];
+    if detailed && traceUnloading, unloadTrace = record; end
+    [residualStress,finalAlpha,finalPlastic,deltaKappa,axialStrain, ...
+        unloadConverged,unloadResidual,unloadIterations,unloadMaterialConverged] = ...
+        unloadSection(sigma,alpha,plastic,z,p,unloadTrace, ...
+            struct('Stage','final_release','Cycle',contactIteration, ...
+                'Station',count,'X',geometry.X(end),'Z',z));
+    finalKappa = geometry.Kappa(end)+deltaKappa;
+    if detailed && ~isempty(record)
+        record(struct('Type','kernel_contact_cycle','Cycle',contactIteration, ...
+            'EntryX_mm',geometry.X(1),'ExitX_mm',geometry.X(end), ...
+            'EndCurvature_per_mm',geometry.Kappa(end), ...
+            'FinalFreeCurvature_per_mm',finalKappa, ...
+            'GeometryConverged',geometry.Converged, ...
+            'UnloadConverged',unloadConverged));
+    end
     axialHistory = zeros(count,1);
-    axialHistory(freeIndices) = axialStrain;
     momentHistory = p.W*trapz(z,stressHistory.*z',2);
     rmsStress = sqrt(trapz(z,residualStress.^2)/p.t);
     maxStress = max(abs([p.Initial_Sigma;stressHistory(:);residualStress]));
     finite = all(isfinite([geometry.X;geometry.Y;geometry.Kappa;stressHistory(:); ...
         residualStress;finalAlpha;finalPlastic;finalKappa;rmsStress]));
-    converged = initialConverged && contactConverged && unloadConverged && finite;
+    materialConverged = initialMaterialConverged && ...
+        loadingMaterialConverged && unloadMaterialConverged;
+    converged = initialConverged && contactConverged && unloadConverged && ...
+        materialConverged && finite;
     stressFeasible = maxStress <= p.Rm+1e-8*max(1,p.Rm);
     reasons = {};
     if ~initialConverged, reasons{end+1} = 'Rilascio dello stato iniziale non convergente'; end
-    if ~contactConverged, reasons{end+1} = 'Contatto unilaterale/coda libera non convergente'; end
+    if ~contactConverged, reasons{end+1} = 'Contatto unilaterale con incastri non convergente'; end
     if ~unloadConverged, reasons{end+1} = 'Scarico finale non convergente'; end
+    if ~materialConverged, reasons{end+1} = 'Ritorno plastico non convergente'; end
     if ~finite, reasons{end+1} = 'Risultati non finiti'; end
     if ~stressFeasible, reasons{end+1} = 'Tensione massima superiore a Rm'; end
 
@@ -97,26 +129,33 @@ function [Metrics, Data] = Leveler_Kernel(p)
     Metrics.Stress_Feasible = stressFeasible;
     Metrics.FailureReason = strjoin(reasons,'; ');
     Metrics.Geometry_Converged = contactConverged;
+    Metrics.Material_Converged = materialConverged;
     Metrics.Geometry_Residual = max([geometry.Residual;max(-geometry.Minimum_Clearance,0)]);
+    Metrics.Clamp_Height_ResidualMm = geometry.BoundaryResidualMm;
+    Metrics.Clamp_Slope_Residual = geometry.BoundarySlopeResidual;
     Metrics.Geometry_Iterations = geometryIterations;
     Metrics.Contact_Iterations = contactIteration;
     Metrics.Unload_Converged = unloadConverged;
     Metrics.Unload_Residual = unloadResidual;
     Metrics.Unload_Iterations = unloadIterations;
     Metrics.No_Contact = ~any(geometry.Active);
-    Metrics.Contact_Model = 'Unilateral elastic geometry with sequential plastic history';
+    Metrics.Contact_Model = 'Clamped unilateral elastic geometry with sequential plastic history';
     Metrics.Free_Path_Verified = Metrics.No_Contact && contactConverged;
     Metrics.Contact_Feasible = contactConverged;
     if Metrics.No_Contact
-        Metrics.ContactMessage = 'Traiettoria libera verificata; nessun contatto richiesto.';
+        Metrics.ContactMessage = 'Traiettoria incastrata verificata; nessun contatto con i rulli.';
     else
-        Metrics.ContactMessage = 'Contatti geometrici unilaterali; reazioni del modello elastico.';
+        Metrics.ContactMessage = 'Contatti geometrici unilaterali con estremi incastrati.';
     end
     Metrics.Residual_Axial_Force = p.W*trapz(z,residualStress);
     Metrics.Residual_Bending_Moment = p.W*trapz(z,residualStress.*z);
     Metrics.Initial_Release_Converged = initialConverged;
     Metrics.Initial_Release_Residual = initialResidual;
     Metrics.Initial_Release_Iterations = initialIterations;
+    if ~isempty(record)
+        record(struct('Type','curvature_array','X',geometry.X, ...
+            'Kappa',geometry.Kappa));
+    end
     if nargout < 2, return; end
 
     spanCount = numel(geometry.Span_X)-1;
@@ -131,15 +170,16 @@ function [Metrics, Data] = Leveler_Kernel(p)
             'Slope',geometry.Slope(mask),'Deflection',geometry.Y(mask));
     end
     rollLoadedStress = zeros(51,p.N);
-    rollResiduals = zeros(51,p.N); yieldRolls = false(51,p.N);
-    rollUnloadConverged = false(1,p.N);
+    rollAlpha = zeros(51,p.N);
+    rollPlastic = zeros(51,p.N);
+    yieldRolls = false(51,p.N);
     for roll = 1:p.N
         position = geometry.Machine_X(roll);
         if geometry.Active(roll), position = geometry.Contact_X(roll); end
         [~,index] = min(abs(geometry.X-position));
         rollLoadedStress(:,roll) = stressHistory(index,:)';
-        [rollResiduals(:,roll),~,~,~,~,rollUnloadConverged(roll)] = unloadSection( ...
-            stressHistory(index,:)',alphaHistory(index,:)',plasticHistory(index,:)',z,p);
+        rollAlpha(:,roll) = alphaHistory(index,:)';
+        rollPlastic(:,roll) = plasticHistory(index,:)';
         yieldRolls(:,roll) = yieldHistory(index,:)';
     end
     Data.Machine = struct('Xc',geometry.Machine_X,'Yc',geometry.Machine_Y,'R',p.R, ...
@@ -147,6 +187,11 @@ function [Metrics, Data] = Leveler_Kernel(p)
         'Contact_X',geometry.Contact_X,'Contact_Y',geometry.Contact_Y, ...
         'Contact_Slope',geometry.Contact_Slope,'Reaction',geometry.Reaction, ...
         'Reaction_Moment',geometry.Reaction_Moment,'Minimum_Clearance',geometry.Minimum_Clearance, ...
+        'Clamp_X',[geometry.X(1);geometry.X(end)], ...
+        'Clamp_Y',geometry.Boundary_Y_ResidualMm, ...
+        'Clamp_Slope',geometry.Boundary_Slope_Residual, ...
+        'Clamp_Reaction_Force',geometry.Clamp_Reaction_Force, ...
+        'Clamp_Reaction_Moment',geometry.Clamp_Reaction_Moment, ...
         'Contact_Model',Metrics.Contact_Model);
     Data.x = geometry.X;
     Data.Kappa = geometry.Kappa;
@@ -155,9 +200,12 @@ function [Metrics, Data] = Leveler_Kernel(p)
     Data.z = z;
     Data.Stress_History = stressHistory;
     Data.Roll_Loaded_Stress = rollLoadedStress;
-    Data.Roll_Residuals = rollResiduals;
+    Data.Roll_Alpha = rollAlpha;
+    Data.Roll_Eps_Pl = rollPlastic;
+    Data.Roll_Residuals = [];
     Data.Yield_Rolls = yieldRolls;
-    Data.Roll_Unload_Converged = rollUnloadConverged;
+    Data.Roll_Unload_Converged = [];
+    Data.Roll_Residuals_Computed = false;
     Data.Segments = segments;
     Data.Plastic_Profile = 100*sum(yieldHistory,2)/51;
     Data.Alpha_Final = finalAlpha;
@@ -172,31 +220,12 @@ function [Metrics, Data] = Leveler_Kernel(p)
     Data.Initial_Release_Delta_Kappa = initialDeltaKappa;
     Data.Max_Total_Stress = maxStress;
     Data.Initial_Kappa = initialKappa;
-end
-
-function [geometry,clear] = releaseTail(geometry,index,kappa,p)
-% La parte prima del contatto resta identica e gia' verificata. Per la nuova
-% parabola libera il minimo della distanza dal centro rullo si trova con
-% una cubica, includendo entrambi gli estremi della coda.
-    x0 = geometry.X(index); y0 = geometry.Y(index); slope = geometry.Slope(index);
-    distance = geometry.X(index+1:end)-x0;
-    geometry.Y(index+1:end) = y0+slope*distance+kappa*distance.^2/2;
-    geometry.Slope(index+1:end) = slope+kappa*distance;
-    geometry.Kappa(index+1:end) = kappa;
-    radius = p.R+p.t/2;
-    tailLength = geometry.X(end)-x0;
-    clearance = geometry.Minimum_Clearance;
-    for roll = 1:p.N
-        offset = y0-geometry.Machine_Y(roll);
-        equation = [kappa^2/2,1.5*kappa*slope,1+slope^2+kappa*offset, ...
-            slope*offset+x0-geometry.Machine_X(roll)];
-        stationary = roots(equation);
-        stationary = real(stationary(abs(imag(stationary))<1e-8));
-        locations = [0;stationary(stationary>0 & stationary<tailLength);tailLength];
-        y = y0+slope*locations+kappa*locations.^2/2;
-        minimum = min(hypot(x0+locations-geometry.Machine_X(roll),y-geometry.Machine_Y(roll)))-radius;
-        clearance(roll) = min(clearance(roll),minimum);
+    if computeRollStress
+        Data = completeRollStressData(Data,p);
     end
-    geometry.Minimum_Clearance = clearance;
-    clear = all(clearance>=-contactToleranceMm());
+
+    function recordCycle(event,cycle)
+        event.Cycle = cycle;
+        record(event);
+    end
 end

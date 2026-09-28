@@ -28,6 +28,19 @@ function p = validateLevelerParameters(p)
     if p.N < 3 || p.N ~= fix(p.N)
         error('Leveler:InvalidParameter', 'N deve essere un intero maggiore o uguale a 3.');
     end
+    % Le chiamate e le sessioni precedenti non specificavano le estensioni.
+    % Per compatibilita' si usa un passo come valore predefinito.
+    for name = {'L_before','L_after'}
+        field = name{1};
+        if ~isfield(p,field), p.(field) = p.P; end
+        value = p.(field);
+        if ~isnumeric(value) || ~isreal(value) || ~isscalar(value) || ...
+                ~isfinite(value) || value <= 0
+            error('Leveler:InvalidParameter', ...
+                '%s deve essere una lunghezza positiva e finita [mm].',field);
+        end
+        p.(field) = double(value);
+    end
     if p.H_iso < 0 || p.H_kin < 0
         error('Leveler:InvalidParameter', 'H_iso e H_kin devono essere non negativi.');
     end
