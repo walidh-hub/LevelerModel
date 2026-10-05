@@ -1,0 +1,16 @@
+function createRawTab(app, tabs)
+    tab = uitab(tabs, 'Title', 'Dati grezzi','Tag','LogRawTab');
+    app.RawTab = tab;
+    layout = uigridlayout(tab, [2 1]);
+    layout.RowHeight = {'1x', 46};
+    layout.Padding = [12 12 12 12];
+    app.RawText = uitextarea(layout, 'Editable', 'off', ...
+        'Value', {'Nessuna traccia selezionata.'}, ...
+        'Tag', 'LogRawPreview');
+    app.RawText.Layout.Row = 1;
+    app.ExportTraceButton = uibutton(layout, ...
+        'Text', 'Esporta traccia completa (MAT)', 'Enable', 'off', ...
+        'Tag', 'ExportPointTrace', ...
+        'ButtonPushedFcn', @(~,~) app.exportTrace());
+    app.ExportTraceButton.Layout.Row = 2;
+end

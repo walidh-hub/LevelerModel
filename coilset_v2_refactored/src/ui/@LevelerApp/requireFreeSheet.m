@@ -1,0 +1,6 @@
+function requireFreeSheet(~, sheet)
+%REQUIREFREESHEET Richiede uno stato iniziale della lamiera riferito alla configurazione libera.
+    assert(strcmp(sheet.Initial.Reference,'free'), 'Leveler:InitialStateNeedsReview', ...
+        ['La lamiera contiene forza o momento iniziale. Aprirla in SheetSpecApp ' ...
+         'e definire il profilo libero oppure usare esplicitamente releaseSheetState(Sheet).']);
+end
