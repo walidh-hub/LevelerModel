@@ -38,7 +38,9 @@ app.setSheet(normalizeSheet());
    grafico, RMS ed equilibrio. Dichiarare provenienza e memoria, poi salvare
    il file `.sheet` oppure usare il collegamento **Live**.
 2. Nel simulatore caricare il file o attivare **Live** e impostare numero,
-   passo, raggio dei rulli e lunghezze prima/dopo la macchina.
+   passo tra rulli della stessa bancata, diametro dei rulli e lunghezze
+   prima/dopo la macchina. I rulli delle due bancate sono alternati, quindi
+   quelli consecutivi lungo la macchina distano `P/2`.
    **SIMULATE POINT** calcola gli intermesh scritti nei campi IN e OUT.
 3. Definire minimo e massimo di ciascun intermesh e premere **RUN OPTIMIZATION**.
    La griglia alimenta le due mappe. La spunta **Enable gradient refinement**
@@ -419,14 +421,16 @@ silenziose di leggi materiali o difetti attivi.
 
 ## Ipotesi e correzioni numeriche
 
-L'intermesh interpola linearmente le quote dei rulli superiori; quelli
-inferiori restano fissi. Nessun rullo viene escluso in base al segno
-dell'intermesh. Il percorso cerca l'equilibrio di una trave elastica con
+L'intermesh interpola linearmente le quote dei soli rulli superiori, dal
+valore `I_in` sul primo al valore `I_out` sull'ultimo; quelli inferiori
+restano fissi. Con un solo rullo superiore, il suo intermesh e' la media tra
+i due valori. Nessun rullo viene escluso in base al segno dell'intermesh.
+Il percorso cerca l'equilibrio di una trave elastica con
 curvatura naturale pari al coilset libero, vincolata unilateralmente dalle
 superfici dei rulli. Un rullo puo spingere la lamiera, ma non attirarla.
 Le estremita del tracciato 2D sono incastrate alla quota nominale: quota e
 pendenza sono nulle a `x = -L_before` e a
-`x = (N-1)P + L_after`. Le due lunghezze sono parametri della macchina
+`x = (N-1)P/2 + L_after`. Le due lunghezze sono parametri della macchina
 impostabili in LevelerApp e misurano la distanza longitudinale tra ciascun
 incastro e il centro del primo o dell'ultimo rullo. Nelle sessioni precedenti
 il loro valore iniziale e' un passo `P` per lato. Restano fisse durante

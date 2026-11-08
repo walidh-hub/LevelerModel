@@ -10,7 +10,7 @@ classdef LevelerApp < matlab.apps.AppBase
         GridLayoutMain
         LeftSidebar
         DashboardGrid
-        Edit_N, Edit_P, Edit_R, Edit_L_before, Edit_L_after
+        Edit_N, Edit_P, Edit_Diameter, Edit_L_before, Edit_L_after
         Edit_I_in, Edit_I_out
         Drop_AxisX, Edit_MinX, Edit_MaxX
         Drop_AxisY, Edit_MinY, Edit_MaxY

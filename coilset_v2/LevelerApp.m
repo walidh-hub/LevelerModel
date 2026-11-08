@@ -159,94 +159,108 @@ classdef LevelerApp < matlab.apps.AppBase
             base = app.readParameters();
             bounds = [app.Edit_MinX.Value app.Edit_MaxX.Value; ...
                       app.Edit_MinY.Value app.Edit_MaxY.Value];
-            % I risultati cambiano, le finestre restano le stesse. Si parte
-            % da un campione vuoto e si pubblica ogni valutazione completata.
-            app.invalidateResults();
-            app.Check_FollowLatest.Value = true;
-            app.IsRunning = true;
-            app.setControlsEnabled(false);
-            restore = onCleanup(@() app.finishCalculation());
+            % Rifiutare gli intervalli prima di cancellare i risultati o
+            % bloccare i comandi. Il solver mantiene anche la sua verifica.
+            validateattributes(bounds, {'numeric'}, {'real','finite','size',[2 2]});
+            if any(bounds(:,1) >= bounds(:,2))
+                error('Leveler:InvalidBounds', ...
+                    'Ogni limite minimo di intermesh deve essere inferiore al massimo.');
+            end
+            validateattributes(options, {'struct'}, {'scalar'});
             progress = [];
             progressValue = [];
             progressMessage = [];
             lastProgressRefreshClock = [];
             cancelRequested = false;
             previousProgress = [];
-            if ~isfield(options, 'ProgressFcn')
-                % Un dialogo modale impedirebbe di aprire e usare le viste.
-                progress = uifigure('Name','Intermesh optimization', ...
-                    'Position',[500 250 440 170],'WindowStyle','normal', ...
-                    'Tag','OptimizationProgress','Visible',app.UIFigure.Visible, ...
-                    'CloseRequestFcn',@requestCancel);
-                gl = uigridlayout(progress,[3 1]); gl.RowHeight = {44,36,32};
-                progressMessage = uilabel(gl,'Text','Waiting for the first evaluation...', ...
-                    'WordWrap','on');
-                progressValue = uigauge(gl,'linear','Limits',[0 100],'Value',0);
-                uibutton(gl,'Text','Cancel after the current evaluation', ...
-                    'ButtonPushedFcn',@requestCancel);
-            else
-                previousProgress = callback('ProgressFcn');
-            end
-            options.ProgressFcn = @reportProgress;
-            closeProgress = onCleanup(@() app.closeProgress(progress));
-            previousStart = callback('PointStartFcn');
-            previousEnd = callback('PointEndFcn');
-            previousEvent = callback('EventFcn');
-            previousSnapshot = callback('SnapshotFcn');
             logger = [];
-            if app.LoggingOptions.Enabled
-                snapshotOptions = options;
-                callbacks = {'ProgressFcn','KernelFcn','PointStartFcn', ...
-                    'PointEndFcn','EventFcn','SnapshotFcn'};
-                for k = 1:numel(callbacks)
-                    if isfield(snapshotOptions,callbacks{k})
-                        snapshotOptions = rmfield(snapshotOptions,callbacks{k});
-                    end
-                end
-                runInput = struct('Kind','optimization','Base',base, ...
-                    'Bounds',bounds,'Options',snapshotOptions);
-                logger = LevelerRunLogger(app.LoggingOptions,runInput);
-                app.ActiveLogger = logger;
-            end
-            options.PointStartFcn = @startLoggedPoint;
-            options.PointEndFcn = @endLoggedPoint;
-            options.EventFcn = @logOptimizationEvent;
-            options.SnapshotFcn = @publishSnapshot;
-            if ~isfield(options,'KernelFcn'), options.KernelFcn = @runKernel; end
+            restore = onCleanup(@() app.finishCalculation());
             try
+                % I risultati cambiano, le finestre restano le stesse. Si parte
+                % da un campione vuoto e si pubblica ogni valutazione completata.
+                app.invalidateResults();
+                app.Check_FollowLatest.Value = true;
+                app.IsRunning = true;
+                app.setControlsEnabled(false);
+                if ~isfield(options, 'ProgressFcn')
+                    % Un dialogo modale impedirebbe di aprire e usare le viste.
+                    progress = uifigure('Name','Intermesh optimization', ...
+                        'Position',[500 250 440 170],'WindowStyle','normal', ...
+                        'Tag','OptimizationProgress','Visible',app.UIFigure.Visible, ...
+                        'CloseRequestFcn',@requestCancel);
+                    gl = uigridlayout(progress,[3 1]); gl.RowHeight = {44,36,32};
+                    progressMessage = uilabel(gl,'Text','Waiting for the first evaluation...', ...
+                        'WordWrap','on');
+                    progressValue = uigauge(gl,'linear','Limits',[0 100],'Value',0);
+                    uibutton(gl,'Text','Cancel after the current evaluation', ...
+                        'ButtonPushedFcn',@requestCancel);
+                else
+                    previousProgress = callback('ProgressFcn');
+                end
+                options.ProgressFcn = @reportProgress;
+                closeProgress = onCleanup(@() app.closeProgress(progress));
+                previousStart = callback('PointStartFcn');
+                previousEnd = callback('PointEndFcn');
+                previousEvent = callback('EventFcn');
+                previousSnapshot = callback('SnapshotFcn');
+                if app.LoggingOptions.Enabled
+                    snapshotOptions = options;
+                    callbacks = {'ProgressFcn','KernelFcn','PointStartFcn', ...
+                        'PointEndFcn','EventFcn','SnapshotFcn'};
+                    for k = 1:numel(callbacks)
+                        if isfield(snapshotOptions,callbacks{k})
+                            snapshotOptions = rmfield(snapshotOptions,callbacks{k});
+                        end
+                    end
+                    runInput = struct('Kind','optimization','Base',base, ...
+                        'Bounds',bounds,'Options',snapshotOptions);
+                    logger = LevelerRunLogger(app.LoggingOptions,runInput);
+                    app.ActiveLogger = logger;
+                end
+                options.PointStartFcn = @startLoggedPoint;
+                options.PointEndFcn = @endLoggedPoint;
+                options.EventFcn = @logOptimizationEvent;
+                options.SnapshotFcn = @publishSnapshot;
+                if ~isfield(options,'KernelFcn'), options.KernelFcn = @runKernel; end
                 result = optimizeIntermesh(base, bounds, options);
                 if ~isempty(logger)
                     logger.close(result.StopReason);
                     result.LogRunID = logger.RunID;
+                end
+                app.ActiveLogger = [];
+                app.GridResults = result;
+                if ~isempty(logger), app.mergeLogManifest(logger.manifest()); end
+                if isempty(app.CurrentDetailData) && ~isempty(result.ParetoIndices)
+                    % Un KernelFcn personalizzato puo' fornire solo metriche:
+                    % il dettaglio fisico viene acquisito per il primo campione.
+                    indices = result.ParetoIndices;
+                    [~, first] = min(result.Objectives(indices, 1));
+                    selected = result.Points(indices(first), :);
+                    app.selectIntermesh(selected(1), selected(2),'optimization_preview');
+                elseif isempty(result.ParetoIndices)
+                    app.Lbl_Result.Text = 'No feasible point found in the evaluated set.';
+                end
+                app.publishResultViews(true);
+                if result.Cancelled
+                    app.Lbl_Result.Text = sprintf('Cancelled: %d evaluated points. Partial results shown.', ...
+                        result.EvaluationCount);
                 end
             catch exception
                 if ~isempty(logger)
                     try
                         logger.close('error');
                     catch logException
-                        exception = logException;
+                        exception = addCause(exception,logException);
                     end
                 end
                 app.ActiveLogger = [];
+                % Le callback annidate della finestra trattengono questo
+                % workspace: non affidarsi alla sola uscita dallo scope per
+                % eseguire onCleanup. Eliminare prima la finestra, poi
+                % ripristinare esplicitamente i comandi anche su errore.
+                app.closeProgress(progress);
+                clear closeProgress restore;
                 rethrow(exception);
-            end
-            app.ActiveLogger = [];
-            app.GridResults = result;
-            if ~isempty(logger), app.mergeLogManifest(logger.manifest()); end
-            if isempty(app.CurrentDetailData) && ~isempty(result.ParetoIndices)
-                % Un KernelFcn personalizzato puo' fornire solo metriche:
-                % il dettaglio fisico viene acquisito per il primo campione.
-                indices = result.ParetoIndices;
-                [~, first] = min(result.Objectives(indices, 1));
-                selected = result.Points(indices(first), :);
-                app.selectIntermesh(selected(1), selected(2),'optimization_preview');
-            elseif isempty(result.ParetoIndices)
-                app.Lbl_Result.Text = 'No feasible point found in the evaluated set.';
-            end
-            app.publishResultViews(true);
-            if result.Cancelled
-                app.Lbl_Result.Text = sprintf('Cancelled: %d evaluated points. Partial results shown.', ...
-                    result.EvaluationCount);
             end
             clear closeProgress restore;
 
@@ -387,6 +401,10 @@ classdef LevelerApp < matlab.apps.AppBase
             end
 
             function requestCancel(~,~)
+                if ~isvalid(app) || ~app.IsRunning
+                    if ~isempty(progress) && isgraphics(progress), delete(progress); end
+                    return;
+                end
                 cancelRequested = true;
                 if ~isempty(progressMessage) && isvalid(progressMessage)
                     progressMessage.Text = 'Cancellation requested. Finishing the current evaluation...';
@@ -1532,8 +1550,8 @@ classdef LevelerApp < matlab.apps.AppBase
         function finishCalculation(app)
             if isvalid(app) && isgraphics(app.UIFigure)
                 app.IsRunning = false;
-                if app.LiveRefreshPending, app.refreshLiveSheet(); end
                 app.setControlsEnabled(true);
+                if app.LiveRefreshPending, app.refreshLiveSheet(); end
                 app.publishResultViews(true);
             end
         end

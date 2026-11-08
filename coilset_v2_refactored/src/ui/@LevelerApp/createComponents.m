@@ -22,14 +22,18 @@ function createComponents(app, visibility)
     app.Edit_N = numberAt('Rollers N:',2,11,[3 Inf]);
     app.Edit_N.RoundFractionalValues = 'on';
     app.Edit_P = numberAt('Pitch P [mm]:',3,90,[eps Inf]);
-    app.Edit_R = numberAt('Radius R [mm]:',4,80,[eps Inf]);
+    app.Edit_P.Tooltip = ...
+        'Center-to-center spacing between rollers in the same bank.';
+    app.Edit_Diameter = numberAt('Diameter D [mm]:',4,160,[eps Inf]);
+    app.Edit_Diameter.Tooltip = ...
+        'Outer roller diameter. The solver uses the corresponding radius D/2.';
     app.Edit_L_before = numberAt('L before [mm]:',5,90,[eps Inf]);
     app.Edit_L_after = numberAt('L after [mm]:',6,90,[eps Inf]);
     app.Edit_L_before.Tooltip = ...
         'Distance from the entry clamp to the first roller center.';
     app.Edit_L_after.Tooltip = ...
         'Distance from the last roller center to the exit clamp.';
-    for control = [app.Edit_N app.Edit_P app.Edit_R ...
+    for control = [app.Edit_N app.Edit_P app.Edit_Diameter ...
             app.Edit_L_before app.Edit_L_after]
         control.ValueChangedFcn = @(~,~) app.invalidateResults();
     end

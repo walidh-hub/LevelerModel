@@ -1,0 +1,159 @@
+\documentclass[a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+\usepackage[margin=10mm]{geometry}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds}
+\pagestyle{empty}
+
+\tikzset{
+  node distance = 6mm and 9mm,
+  font = \small,
+  box/.style    = {rectangle, rounded corners=2pt, draw=black!60, fill=black!4,
+                   text width=102mm, inner sep=3mm, align=left},
+  nr/.style     = {box, fill=violet!8, draw=violet!60},
+  rm/.style     = {box, fill=violet!8, draw=violet!60},
+  outbox/.style = {box, fill=teal!10, draw=teal!60},
+  dec/.style    = {diamond, aspect=2.7, draw=black!60, fill=orange!10,
+                   inner sep=1pt, align=center},
+  arr/.style    = {-{Stealth[length=2.5mm]}, thick, black!70},
+  lab/.style    = {font=\footnotesize\itshape, black!60}
+}
+
+\begin{document}
+
+% Pagina 1 — geometria e contatto
+\begin{center}
+\resizebox{!}{0.96\textheight}{%
+\begin{tikzpicture}
+\node[box] (input) {\textbf{Input macchina}\[
+N,\;P,\;R,\;t,\;I_{\mathrm{in}},\;I_{\mathrm{out}},\;L_{\mathrm{before}},\;L_{\mathrm{after}},\;\kappa_{\mathrm{nat}}\]};
+
+\node[box, below=of input] (geom) {\textbf{Geometria rulli}\[
+r_{\mathrm{eff}}=R+\tfrac{t}{2},\qquad x_i=(i-1)\tfrac{P}{2},\qquad
+N_{\mathrm{sup}}=\lfloor N/2\rfloor\]
+\[
+y_i=\begin{cases}
+-r_{\mathrm{eff}}, & i\ \text{inferiore},\\
+r_{\mathrm{eff}}-I_i, & i\ \text{superiore}
+\end{cases}
+\qquad I_i=\operatorname{linspace}(I_{\mathrm{in}},I_{\mathrm{out}},N_{\mathrm{sup}})
+\]
+\small($N_{\mathrm{sup}}=1$: $I_i=(I_{\mathrm{in}}+I_{\mathrm{out}})/2$)};
+
+\node[nr, below=of geom] (free) {\textbf{Traiettoria libera incastrata}\[
+X=\{-L_{\mathrm{before}},x_1,\ldots,x_N,x_N+L_{\mathrm{after}}\},\qquad
+\kappa(s)=\kappa_h+(\kappa_{h+1}-\kappa_h)\tfrac{s}{L_h}
+\]
+\[
+\min_{\kappa}\;\tfrac12\int(\kappa-\kappa_{\mathrm{nat}})^2\,dx,
+\qquad y=\theta=0\ \text{agli estremi}
+\]};
+
+\node[dec, below=of free] (clear0) {$d_{i,\min}\geq-0.001\ \mathrm{mm}$?};
+
+\node[nr, below=of clear0] (qp) {\textbf{Contatto unilaterale}\[
+\min\;\tfrac12\int(\kappa-\kappa_{\mathrm{nat}})^2\,dx,
+\qquad d_i(x)\geq0
+\]
+QP $\to$ controllo della distanza esatta $\to$ aggiunta punti critici\quad (max 14 raffinamenti)};
+
+\node[dec, below=of qp] (clear) {$d_{i,\min}\geq-0.001\ \mathrm{mm}$?};
+
+\node[outbox, below=of clear] (output) {\textbf{Output geometrico}\[
+y(x),\quad\kappa(x),\quad\text{contatti},\quad\text{reazioni},\quad\text{convergenza}
+\]};
+
+\draw[arr] (input) -- (geom);
+\draw[arr] (geom) -- (free);
+\draw[arr] (free) -- (clear0);
+\draw[arr] (clear0) -- node[lab,right] {no} (qp);
+\draw[arr] (qp) -- (clear);
+\draw[arr] (clear) -- node[lab,right] {si'} (output);
+\coordinate (r) at ([xshift=16mm]clear0.east);
+\draw[arr] (clear0.east) -- node[lab,above] {si'} (clear0.east -| r) |- (output.east);
+\coordinate (l) at ([xshift=-12mm]qp.west);
+\draw[arr] (clear.west) -- node[lab,above] {no: punti critici} (clear.west -| l) -- (l) |- (qp.west);
+
+\begin{scope}[on background layer]
+\node[draw=violet!50, dashed, rounded corners=3pt, inner sep=7mm,
+      fit=(free)(clear0)(qp)(clear),
+      label={[violet!70, font=\footnotesize, anchor=north west]north west:Solver geometrico QP}] {};
+\end{scope}
+\end{tikzpicture}%
+}
+\end{center}
+
+\newpage
+
+% Pagina 2 — materiale e springback
+\begin{center}
+\resizebox{!}{0.96\textheight}{%
+\begin{tikzpicture}
+\node[box] (fibres) {\textbf{Discretizzazione spessore}\[
+z_j=-\tfrac{t}{2}+(j-1)\tfrac{t}{50},\quad j=1,\ldots,51,
+\qquad (\sigma_j,\alpha_j,q_j)
+\]};
+
+\node[rm, below=of fibres] (increment) {\textbf{Stazione geometrica $k$}\[
+\Delta\varepsilon_j=-z_j(\kappa_k-\kappa_{k-1})
+\]};
+
+\node[rm, below=of increment] (trial) {\textbf{Predittore elastico}\[
+\sigma_j^{\mathrm{trial}}=\sigma_j+E\Delta\varepsilon_j,\quad
+\eta_j=\sigma_j^{\mathrm{trial}}-\alpha_j,\quad
+f_j=|\eta_j|-R(q_j)
+\]};
+
+\node[dec, below=of trial] (yield) {$f_j>0$?};
+
+\node[rm, below=of yield] (return) {\textbf{Return mapping}\[
+\Delta\gamma=\tfrac{\max(f,0)}{E+H_{\mathrm{iso}}+H_{\mathrm{kin}}}
+\quad\text{(lineare)}
+\]
+\[
+R(q)=K(\varepsilon_0+q)^n,\quad\varepsilon_0=(S_y/K)^{1/n},\quad H_{\mathrm{iso}}=0
+\]
+Hollomon: $(E+H_{\mathrm{kin}})\Delta\gamma+R(q+\Delta\gamma)-R(q)-f=0$\quad (Newton salvaguardato)\[
+\sigma\leftarrow\sigma^{\mathrm{trial}}-\operatorname{sign}(\eta)E\Delta\gamma,\quad
+\alpha\leftarrow\alpha+\operatorname{sign}(\eta)H_{\mathrm{kin}}\Delta\gamma,\quad
+q\leftarrow q+\Delta\gamma
+\]};
+
+\node[dec, below=of return] (last) {Ultima stazione?};
+
+\node[rm, below=of last] (release) {\textbf{Scarico sezione}\[
+\int_{-t/2}^{t/2}\sigma_{\mathrm{res}}\,dz=0,\qquad
+\int_{-t/2}^{t/2}\sigma_{\mathrm{res}}z\,dz=0
+\]
+Newton con backtracking su $\Delta\varepsilon_0,\Delta\kappa$};
+
+\node[outbox, below=of release] (output) {\textbf{Output}\[
+\kappa_{\mathrm{final}}=\kappa_{\mathrm{end}}+\Delta\kappa,\qquad
+\sigma_{\mathrm{res}}(z),\quad q(z),\quad\alpha(z)
+\]};
+
+\draw[arr] (fibres) -- (increment);
+\draw[arr] (increment) -- (trial);
+\draw[arr] (trial) -- (yield);
+\draw[arr] (yield) -- node[lab,right] {si'} (return);
+\draw[arr] (return) -- (last);
+\draw[arr] (yield.east) -- node[lab,above] {no: elastico} (yield.east -| last.east) -- (last.east);
+\draw[arr] (last) -- node[lab,right] {si'} (release);
+\coordinate (l) at ([xshift=-12mm]increment.west);
+\draw[arr] (last.west) -- node[lab,above] {no: $k\leftarrow k+1$}
+           (last.west -| l) -- (l) -- (increment.west);
+\draw[arr] (release) -- (output);
+
+\begin{scope}[on background layer]
+\node[draw=violet!50, dashed, rounded corners=3pt, inner sep=7mm,
+      fit=(increment)(trial)(yield)(return)(last),
+      label={[violet!70, font=\footnotesize, anchor=north west]north west:
+      51 fibre; incrudimento lineare o Hollomon/Swift}] {};
+\end{scope}
+\end{tikzpicture}%
+}
+\end{center}
+
+\end{document}

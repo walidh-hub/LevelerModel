@@ -10,8 +10,8 @@ function loadSession(app, filename)
     loaded = load(filename, '-mat');
     assert(isfield(loaded,'Session') && isstruct(loaded.Session) && ...
         isscalar(loaded.Session) && isfield(loaded.Session,'Version') && ...
-        isscalar(loaded.Session.Version) && any(loaded.Session.Version == [2 3 4 5 6]), ...
-        'Leveler:SessionVersion', 'Aprire una sessione coilset di versione 2, 3, 4, 5 o 6.');
+        isscalar(loaded.Session.Version) && any(loaded.Session.Version == [2 3 4 5 6 7 8]), ...
+        'Leveler:SessionVersion', 'Aprire una sessione coilset di versione 2, 3, 4, 5, 6, 7 o 8.');
     s = loaded.Session;
     sheet = normalizeSheet(s.Sheet);
     if strcmp(sheet.Initial.Reference,'legacy-loaded') && interactive
@@ -19,11 +19,17 @@ function loadSession(app, filename)
         if isempty(sheet), return; end
     end
     app.requireFreeSheet(sheet);
-    previousModel = s.Version < 6;
-    if previousModel
-        % Recuperiamo gli input, mai mappe/Pareto calcolati con
-        % estremi liberi. Le vecchie tracce si riferiscono allo stesso
-        % modello superato: non mostrarle come risultati correnti.
+    previousPitchConvention = s.Version < 7;
+    previousGeometry = s.Version < 8;
+    if previousPitchConvention
+        % Le versioni precedenti misuravano P tra rulli alternati. La nuova
+        % convenzione usa P sulla stessa bancata, quindi raddoppiamo P per
+        % conservare la disposizione fisica salvata.
+        s.Machine.P = 2*s.Machine.P;
+    end
+    if previousGeometry
+        % I risultati delle sessioni precedenti usano un'altra geometria
+        % dei rulli o un'altra assegnazione degli intermesh.
         % La sessione corrente cambia solo dopo
         % che tutti gli ingressi sono stati controllati.
         s.Results = [];
@@ -78,7 +84,8 @@ function loadSession(app, filename)
     end
     app.Edit_N.Value = s.Machine.N;
     app.Edit_P.Value = s.Machine.P;
-    app.Edit_R.Value = s.Machine.R;
+    % Session files store the kernel radius for compatibility with versions 2–6.
+    app.Edit_Diameter.Value = 2*s.Machine.R;
     app.Edit_L_before.Value = s.Machine.L_before;
     app.Edit_L_after.Value = s.Machine.L_after;
     app.Edit_MinX.Value = s.Bounds(1,1); app.Edit_MaxX.Value = s.Bounds(1,2);
@@ -97,8 +104,8 @@ function loadSession(app, filename)
         app.Btn_PointLog.Enable = 'on';
     end
     app.publishResultViews(true);
-    if previousModel
+    if previousGeometry
         app.Lbl_Result.Text = ['Previous session inputs loaded. ' ...
-            'Run again: saved results used the previous free-end model.'];
+            'Run again: saved results used a previous roller geometry.'];
     end
 end

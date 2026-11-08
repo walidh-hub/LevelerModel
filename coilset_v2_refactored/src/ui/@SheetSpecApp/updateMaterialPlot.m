@@ -4,7 +4,7 @@ function updateMaterialPlot(app, material)
     p = material;
     if strcmp(p.Model, 'Hollomon')
         p.ModelType = 2;
-        modelTitle = 'Shifted Hollomon (Swift) + linear kinematic hardening';
+        modelTitle = 'Hollomon + kinematic hardening';
     else
         p.ModelType = 1;
         modelTitle = 'Linear isotropic + kinematic hardening';
@@ -28,10 +28,8 @@ function updateMaterialPlot(app, material)
     end
     cla(app.Ax_Mat);
     hold(app.Ax_Mat, 'on');
-    plot(app.Ax_Mat, strain * 100, center + radius, 'g:', ...
-        'DisplayName', 'Yield limits');
-    plot(app.Ax_Mat, strain * 100, center - radius, 'g:', ...
-        'HandleVisibility', 'off');
+
+
     plot(app.Ax_Mat, strain * 100, center, 'r--', 'LineWidth', 1.3, ...
         'DisplayName', 'Backstress');
     plot(app.Ax_Mat, strain * 100, stress, 'b-', 'LineWidth', 2, ...

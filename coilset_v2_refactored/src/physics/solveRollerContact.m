@@ -19,10 +19,20 @@ function geometry = solveRollerContact(p, naturalKappa, release, traceFcn)
     if nargin < 4, traceFcn = []; end
     release.DeltaKappa = release.Kappa-naturalKappa;
     radius = p.R+p.t/2;
-    machineX = (0:p.N-1)'*p.P;
+    % P is the center-to-center pitch within one roller bank. Since the
+    % rolls alternate between banks, adjacent rolls are separated by P/2.
+    machineX = (0:p.N-1)'*(p.P/2);
     lowerRoll = mod((1:p.N)',2)==1;
-    machineY = radius-linspace(p.I_in,p.I_out,p.N)';
-    machineY(lowerRoll) = -radius;
+    upperRoll = ~lowerRoll;
+    machineY = -radius*ones(p.N,1);
+    upperCount = nnz(upperRoll);
+    if upperCount == 1
+        % One upper roll cannot occupy both end intermeshes; use their mean.
+        upperIntermesh = (p.I_in+p.I_out)/2;
+    else
+        upperIntermesh = linspace(p.I_in,p.I_out,upperCount)';
+    end
+    machineY(upperRoll) = radius-upperIntermesh;
     spanX = unique([-p.L_before;machineX;machineX(end)+p.L_after]);
     nodes = [];
     for h = 1:numel(spanX)-1

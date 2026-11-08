@@ -6,10 +6,10 @@ function saveSession(app, filename)
         if isequal(file, 0), return; end
         filename = fullfile(folder, file);
     end
-    % La versione 6 usa gli incastri e le lunghezze esplicite:
-    % le mappe dei modelli precedenti non sono riutilizzabili.
+    % La versione 8 interpola I_in/I_out sui soli rulli superiori.
+    % Le mappe precedenti non corrispondono alla geometria di contatto attuale.
     machine = app.readParameters(); % Rilegge anche le caselle Live.
-    Session.Version = 6;
+    Session.Version = 8;
     Session.Sheet = normalizeSheet(app.CurrentSheetData);
     Session.Machine = machine;
     Session.Bounds = [app.Edit_MinX.Value app.Edit_MaxX.Value; ...
